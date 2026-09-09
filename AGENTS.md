@@ -1,0 +1,44 @@
+# Repository instructions
+
+Applies to this repository and its subdirectories only.
+
+## Before changing code
+
+- Read `docs/spec.md` for the approved scope and acceptance criteria, and `CONTEXT.md` for domain terms.
+- Inspect the implementation and all callers of the behavior being changed before choosing a fix. Reuse existing code before adding helpers or dependencies.
+- For UI changes, read `docs/linear-references.md`; match Linear's product typography, density, scrolling, and interaction behavior. Preserve keyboard access and reduced motion.
+- For architecture changes, read the relevant decision in `docs/adr/` and explain any proposed deviation.
+
+## Implementation
+
+- Backend: Python, FastAPI, SQLModel/Pydantic, PostgreSQL, and uv. Follow the backend section of the spec for concurrency, validation, and persistence.
+- Frontend: React/TypeScript, Tailwind CSS, and shadcn/ui; Electron is a thin Windows wrapper around the same interface.
+- Keep one backend application. Use direct SQLModel queries and ordinary functions; add a shared abstraction only when actual callers need it.
+- Make the smallest complete change for the assigned task. Keep unrelated refactors out of its diff and comments limited to non-obvious reasons or constraints.
+- Keep task claims, approvals, context revisions, and ownership checks authoritative on the server. Use database transactions and constraints for concurrency correctness.
+- API and MCP entry points must enforce the same coordination rules. Validate external input and keep credentials out of source, context packages, and logs.
+- Use isolated branches/worktrees for implementation tasks. Make changes to shared contracts explicit and coordinate their impact on active work.
+- Agents report readiness for review; GitHub provides merge evidence. Preserve the distinction between reported progress, confirmed state, and unknown state.
+
+## Dependencies and verification
+
+- Manage Python dependencies and commands with `uv add`, `uv sync`, and `uv run`; commit `pyproject.toml` and `uv.lock` when the backend is initialized.
+- Add Redis, Celery, or Docker only for a concrete requirement described in the change. Durable work must survive process restarts even without a task broker.
+- Add a runnable regression check for changed non-trivial behavior. Test database claim races and transaction semantics against PostgreSQL rather than relying on SQLite equivalence.
+- Run the relevant configured lint, type, test, and build checks. Application commands do not exist yet; document and verify them when the implementation is initialized.
+- Validate representative UI interactions visually. Windows installation and Codex integration need Windows verification; Linux checks alone do not satisfy release acceptance.
+- Before handoff, inspect the diff and report the acceptance criteria met, checks run, shared-contract changes, and remaining limitations. Keep specs and implementation consistent.
+
+## Agent skills
+
+### Issue tracker
+Development issues and specs live in GitHub Issues.
+See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+Use the five canonical triage labels.
+See `docs/agents/triage-labels.md`.
+
+### Domain docs
+Single-context: root `CONTEXT.md` and `docs/adr/`.
+See `docs/agents/domain.md`.
