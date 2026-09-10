@@ -17,6 +17,12 @@ Applies to this repository and its subdirectories only.
 - Backend: Python, FastAPI, SQLModel/Pydantic, PostgreSQL, and uv. Follow the backend section of the spec for concurrency, validation, and persistence.
 - MCP servers: use standalone FastMCP 3 (`from fastmcp import FastMCP`), constrained to major version 3.
 - Frontend: React/TypeScript, Tailwind CSS, and shadcn/ui; Electron is a thin Windows wrapper around the same interface.
+- Use shadcn/ui primitives whenever the registry provides the needed control or data display. This includes buttons, inputs, dialogs, tables, tabs, badges, avatars, and selects. Style those primitives with project tokens instead of rebuilding substitutes.
+- After `shadcn add`, point generated `cn` imports at `@/lib/utils` and use individual `@radix-ui/react-*` packages. Keep the unrelated `cn` and aggregate `radix-ui` packages out of the dependency list.
+- Keep the interface comfortably readable: use a 14px base size, reserve 12px for secondary metadata, and keep primary controls and table content at 13px or larger.
+- The team overview uses a floating Members/Activity shadcn tab control below the page heading. Members and work sessions are headered shadcn tables with search and filters; work sessions live in Activity.
+- Show only joined people in the members table. Manage pending invitations in the invite dialog, and represent roles and statuses with accessible, color-coded shadcn badges.
+- Place the secondary `Connect Codex` action immediately before `Invite member` in the overview header.
 - Keep `backend/app/main.py` limited to application assembly. Put routes in `api/routes`, shared request dependencies in `api/deps.py`, configuration/database/security in `core`, and SQLModel tables and schemas in `models.py`.
 - Keep one backend application. Use direct SQLModel queries and ordinary functions; add a shared abstraction only when actual callers need it.
 - Make the smallest complete change for the assigned task. Keep unrelated refactors out of its diff and comments limited to non-obvious reasons or constraints.
@@ -32,6 +38,7 @@ Applies to this repository and its subdirectories only.
 - Add a runnable regression check for changed non-trivial behavior. Test database claim races and transaction semantics against PostgreSQL rather than relying on SQLite equivalence.
 - Run the relevant configured lint, type, test, and build checks. Use the verified commands below and keep them current when setup changes.
 - Validate representative UI interactions visually. Windows installation and Codex integration need Windows verification; Linux checks alone do not satisfy release acceptance.
+- After generating a frontend module while Vite is running, reload the live app and check for browser module errors. Restart Vite when its file watcher serves an empty or stale generated module.
 - Before handoff, inspect the diff and report the acceptance criteria met, checks run, shared-contract changes, and remaining limitations. Keep specs and implementation consistent.
 
 ## Agent skills

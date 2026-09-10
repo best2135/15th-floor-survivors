@@ -18,12 +18,33 @@ test("coordinator invites a member who joins and signs back in", async ({
   await expect(
     page.getByRole("heading", { name: "Team overview" }),
   ).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Role" })).toBeVisible();
+  await page.getByPlaceholder("Search members").fill("missing person");
+  await expect(
+    page.getByText("No members match your search and filter."),
+  ).toBeVisible();
+  await page.getByPlaceholder("Search members").clear();
+  await page.getByLabel("Filter members by role").click();
+  await page.getByRole("option", { name: "Member", exact: true }).click();
+  await expect(
+    page.getByText("No members match your search and filter."),
+  ).toBeVisible();
+  await page.getByLabel("Filter members by role").click();
+  await page.getByRole("option", { name: "All roles" }).click();
+  await page.getByRole("tab", { name: "Activity" }).click();
+  await expect(
+    page.getByRole("columnheader", { name: "Activity" }),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Members" }).click();
   await page
     .getByRole("button", { name: "Invite member", exact: true })
     .first()
     .click();
   await page.getByLabel("Email address").fill("alice@example.com");
   await page.getByRole("button", { name: "Create invitation" }).click();
+  await expect(
+    page.getByRole("cell", { name: "alice@example.com" }),
+  ).toHaveCount(0);
   const invite = await page.getByLabel("Invitation link").inputValue();
   const context = await browser.newContext();
   const member = await context.newPage();
@@ -106,6 +127,7 @@ test("agent reports are visible and revoked access becomes unknown", async ({
     .getByLabel("Password", { exact: true })
     .fill("correct horse battery staple");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("tab", { name: "Activity" }).click();
   await expect(
     page.getByRole("heading", { name: "Work sessions" }),
   ).toBeVisible();
@@ -146,8 +168,18 @@ test("agent reports are visible and revoked access becomes unknown", async ({
     ).status(),
   ).toBe(200);
   await page.getByRole("button", { name: "Refresh work sessions" }).click();
+  await page.getByPlaceholder("Search activity").fill("Inspecting approved");
   await expect(page.getByText("Inspecting approved work.")).toBeVisible();
-  await expect(page.getByText("Recent report", { exact: true })).toBeVisible();
+  await page.getByLabel("Filter activity by status").click();
+  await page.getByRole("option", { name: "Recent report" }).click();
+  await expect(
+    page
+      .getByRole("table", { name: "Work sessions" })
+      .getByText("Recent report", { exact: true }),
+  ).toBeVisible();
+  await page.getByPlaceholder("Search activity").clear();
+  await page.getByLabel("Filter activity by status").click();
+  await page.getByRole("option", { name: "All statuses" }).click();
   await page.getByRole("button", { name: "Revoke my agent access" }).click();
   await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
   await page.screenshot({

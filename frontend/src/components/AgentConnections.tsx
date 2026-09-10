@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Copy, RefreshCw, Terminal } from "lucide-react";
+import { Copy, RefreshCw, Search, Terminal } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -8,6 +9,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { api } from "@/lib/api";
 
 type WorkSession = {
@@ -28,10 +45,10 @@ export default function AgentConnections({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const commands = `uv run python -m backend.connector login --server "${location.origin}"\ncodex mcp add team-workspace -- uv --directory "$PWD" run python -m backend.connector serve --server "${location.origin}"`;
-
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "recent" | "unknown" | "not-connected"
+  >("all");
   const refresh = useCallback(async () => {
     try {
       setSessions(await api<WorkSession[]>("/work-sessions"));
@@ -63,6 +80,27 @@ export default function AgentConnections({
     }
   }
 
+  const normalizedQuery = query.trim().toLowerCase();
+  const rows = members
+    .map((member) => {
+      const session = sessions.find((item) => item.member_id === member.id);
+      const unknown = Boolean(error) || session?.freshness === "unknown";
+      const statusKey = session
+        ? unknown
+          ? "unknown"
+          : "recent"
+        : "not-connected";
+      return { member, session, statusKey };
+    })
+    .filter(
+      ({ member, session, statusKey }) =>
+        (statusFilter === "all" || statusFilter === statusKey) &&
+        (!normalizedQuery ||
+          member.name.toLowerCase().includes(normalizedQuery) ||
+          session?.summary.toLowerCase().includes(normalizedQuery) ||
+          session?.label.toLowerCase().includes(normalizedQuery)),
+    );
+
   return (
     <section
       className="connections-section"
@@ -75,64 +113,119 @@ export default function AgentConnections({
             Last reported activity. This does not indicate live execution.
           </p>
         </div>
-        <div className="heading-actions">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Refresh work sessions"
-            onClick={refresh}
-          >
-            <RefreshCw size={14} />
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setOpen(true);
-              setCopied(false);
-            }}
-          >
-            <Terminal size={14} />
-            Connect Codex
-          </Button>
-        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Refresh work sessions"
+          onClick={refresh}
+        >
+          <RefreshCw size={14} />
+        </Button>
+      </div>
+      <div className="table-toolbar">
+        <label className="table-search">
+          <Search size={15} aria-hidden="true" />
+          <span className="sr-only">Search activity</span>
+          <Input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search activity"
+          />
+        </label>
+        <Select
+          value={statusFilter}
+          onValueChange={(value) =>
+            setStatusFilter(
+              value as "all" | "recent" | "unknown" | "not-connected",
+            )
+          }
+        >
+          <SelectTrigger aria-label="Filter activity by status">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="recent">Recent report</SelectItem>
+            <SelectItem value="unknown">Unknown</SelectItem>
+            <SelectItem value="not-connected">Not connected</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
       {loading ? (
         <p role="status" className="field-help">
           Loading work sessions…
         </p>
       ) : (
-        members.map((member) => {
-          const session = sessions.find((s) => s.member_id === member.id);
-          const unknown = error || session?.freshness === "unknown";
-          return (
-            <div className="connection-row" key={member.id}>
-              <Terminal size={16} className="muted" />
-              <div className="connection-person">
-                <strong>{member.name}</strong>
-                <p>
-                  {session ? session.summary : "No work session reported yet."}
-                </p>
-                {session && (
-                  <time dateTime={session.last_reported_at}>
-                    Last report:{" "}
-                    {new Date(session.last_reported_at).toLocaleString()} ·{" "}
-                    {session.label}
-                  </time>
-                )}
-              </div>
-              <span
-                className={`connection-status ${session && !unknown ? "reported" : ""}`}
-              >
-                {session
-                  ? unknown
-                    ? "Unknown"
-                    : "Recent report"
-                  : "Not connected"}
-              </span>
-            </div>
-          );
-        })
+        <div className="data-table sessions-table">
+          <Table aria-label="Work sessions">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Member</TableHead>
+                <TableHead>Activity</TableHead>
+                <TableHead>Last reported</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map(({ member, session, statusKey }) => {
+                const status =
+                  statusKey === "recent"
+                    ? "Recent report"
+                    : statusKey === "unknown"
+                      ? "Unknown"
+                      : "Not connected";
+                const statusClass =
+                  statusKey === "not-connected"
+                    ? "status-idle"
+                    : `status-${statusKey}`;
+
+                return (
+                  <TableRow key={member.id}>
+                    <TableCell className="session-member">
+                      {member.name}
+                    </TableCell>
+                    <TableCell className="session-activity">
+                      <strong>
+                        {session
+                          ? session.summary
+                          : "No work session reported yet."}
+                      </strong>
+                      {session && <span>{session.label}</span>}
+                    </TableCell>
+                    <TableCell>
+                      {session ? (
+                        <time dateTime={session.last_reported_at}>
+                          {new Date(session.last_reported_at).toLocaleString()}
+                        </time>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="outline"
+                        className={`status-pill ${statusClass}`}
+                      >
+                        {status}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {rows.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={4} className="empty-table-cell">
+                    No activity matches your search and filter.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+          <p className="table-scroll-hint">
+            Scroll horizontally for report details
+          </p>
+        </div>
       )}
       {error && (
         <p className="error" role="alert">
@@ -147,6 +240,28 @@ export default function AgentConnections({
         onClick={revoke}
       >
         Revoke my agent access
+      </Button>
+    </section>
+  );
+}
+
+export function ConnectCodex() {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const commands = `uv run python -m backend.connector login --server "${location.origin}"\ncodex mcp add team-workspace -- uv --directory "$PWD" run python -m backend.connector serve --server "${location.origin}"`;
+
+  return (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          setOpen(true);
+          setCopied(false);
+        }}
+      >
+        <Terminal size={14} />
+        Connect Codex
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="invite-dialog connector-dialog">
@@ -199,6 +314,6 @@ export default function AgentConnections({
           </p>
         </DialogContent>
       </Dialog>
-    </section>
+    </>
   );
 }
