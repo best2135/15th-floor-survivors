@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: workspace
+      POSTGRES_PASSWORD: local-development-only
+      POSTGRES_DB: workspace
+    ports:
+      - '127.0.0.1:54329:5432'
+    volumes:
+      - workspace-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U workspace -d workspace']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  workspace-db:

@@ -25,7 +25,7 @@ Applies to this repository and its subdirectories only.
 - Manage Python dependencies and commands with `uv add`, `uv sync`, and `uv run`; commit `pyproject.toml` and `uv.lock` when the backend is initialized.
 - Add Redis, Celery, or Docker only for a concrete requirement described in the change. Durable work must survive process restarts even without a task broker.
 - Add a runnable regression check for changed non-trivial behavior. Test database claim races and transaction semantics against PostgreSQL rather than relying on SQLite equivalence.
-- Run the relevant configured lint, type, test, and build checks. Application commands do not exist yet; document and verify them when the implementation is initialized.
+- Run the relevant configured lint, type, test, and build checks. Use the verified commands below and keep them current when setup changes.
 - Validate representative UI interactions visually. Windows installation and Codex integration need Windows verification; Linux checks alone do not satisfy release acceptance.
 - Before handoff, inspect the diff and report the acceptance criteria met, checks run, shared-contract changes, and remaining limitations. Keep specs and implementation consistent.
 
@@ -42,3 +42,11 @@ See `docs/agents/triage-labels.md`.
 ### Domain docs
 Single-context: root `CONTEXT.md` and `docs/adr/`.
 See `docs/agents/domain.md`.
+
+## Current development commands
+
+- Setup, database creation, and environment instructions: `README.md`.
+- Backend: `uv run uvicorn backend.app:app --reload`; migrations: `uv run alembic upgrade head`.
+- Backend checks: `uv run ruff check backend tests migrations`, `uv run ruff format --check backend tests migrations`, `uv run ty check backend`, and `uv run pytest`.
+- In `frontend`: `npm run dev`, `npm run typecheck`, `npm run lint`, `npm run build`, and `npm test`.
+- Tests delete data in their dedicated test databases; never override their URLs with a live database.
