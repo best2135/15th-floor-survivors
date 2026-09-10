@@ -72,8 +72,7 @@ export default function AgentConnections({
         <div>
           <h2 id="connections-heading">Work sessions</h2>
           <p className="field-help">
-            Reported activity from your coding agents. Not a live connection
-            indicator.
+            Last reported activity. This does not indicate live execution.
           </p>
         </div>
         <div className="heading-actions">

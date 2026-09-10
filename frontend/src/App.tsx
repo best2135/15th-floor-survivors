@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   Check,
-  ChevronDown,
   Copy,
   Layers2,
   Loader2,
@@ -218,14 +217,14 @@ export default function App() {
             </div>
             <h1>
               {mode === "setup"
-                ? "A place for your team."
+                ? "Create your workspace"
                 : mode === "join"
-                  ? "Your seat is waiting."
-                  : "Welcome back."}
+                  ? "Join your team"
+                  : "Sign in to your workspace"}
             </h1>
             <p className="auth-description">
               {mode === "setup"
-                ? "Create your private workspace. Invite your people."
+                ? "A private workspace for your three-person team."
                 : mode === "join"
                   ? "Set up your account to join the workspace."
                   : "Sign in to your private team workspace."}
@@ -324,9 +323,6 @@ export default function App() {
             </div>
           </div>
         )}
-        <footer className="auth-footer">
-          Good work starts with a connected team.
-        </footer>
       </div>
     );
 
@@ -339,7 +335,6 @@ export default function App() {
             <Layers2 size={16} />
           </span>
           <strong>{workspace.name}</strong>
-          <ChevronDown size={13} className="muted" />
         </div>
         <div className="sidebar-section">Workspace</div>
         <a className="nav-item active" href="/" aria-current="page">
@@ -347,9 +342,6 @@ export default function App() {
           <span className="nav-count">{workspace.members.length}</span>
         </a>
         <div className="sidebar-bottom">
-          <span className="private-label">
-            <ShieldCheck size={14} /> Private workspace
-          </span>
           <div className="profile">
             <Avatar name={workspace.current_member.name} />
             <div>
@@ -389,9 +381,7 @@ export default function App() {
         <main className="content" id="main-content">
           <div className="page-heading">
             <div>
-              <div className="section-caption">Your workspace</div>
               <h1>Team overview</h1>
-              <p>The people building what comes next.</p>
             </div>
             <div className="heading-actions">
               <Button
@@ -431,32 +421,12 @@ export default function App() {
             </div>
           </div>
           {!inviting && errorNotice}
-          <section className="welcome-panel">
-            <div className="welcome-icon">
-              <Users size={23} strokeWidth={1.3} />
-            </div>
-            <div>
-              <h2>
-                {workspace.members.length === 3
-                  ? "Everyone is here."
-                  : "Great work starts with your people."}
-              </h2>
-              <p>
-                {workspace.members.length === 3
-                  ? "Your three-person workspace is ready."
-                  : "Your workspace is ready. Bring your teammates together in one place."}
-              </p>
-            </div>
-            <span className="seat-badge">
-              {workspace.members.length} of 3 joined
-            </span>
-          </section>
           <section aria-labelledby="members-heading" className="team-section">
             <div className="section-header">
               <h2 id="members-heading">
                 Team members <span>{workspace.members.length}</span>
               </h2>
-              <span>One team. A shared direction.</span>
+              <span>{workspace.members.length} of 3 seats filled</span>
             </div>
             <div className="table-heading">
               <span>Member</span>
@@ -530,7 +500,7 @@ export default function App() {
                   </span>
                   <div>
                     <strong>Open seat</strong>
-                    <span>A place for your next teammate</span>
+                    <span>Invite a teammate</span>
                   </div>
                 </div>
                 <span className="role">—</span>
@@ -572,9 +542,7 @@ export default function App() {
         <DialogContent className="invite-dialog">
           <DialogHeader>
             <DialogTitle>
-              {inviteLink
-                ? "An invitation, ready to share."
-                : "Bring a teammate in."}
+              {inviteLink ? "Share invitation" : "Invite a teammate"}
             </DialogTitle>
             <DialogDescription>
               {inviteLink
