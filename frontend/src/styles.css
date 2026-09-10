@@ -2,6 +2,8 @@
 @custom-variant dark (&:is(.dark *));
 @theme inline {
   --color-background: var(--background);
+  --color-card: var(--panel);
+  --color-card-foreground: var(--foreground);
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -744,4 +746,9 @@ h1 {
     max-width: 65px;
     text-align: right;
   }
+}
+
+.login-shell {
+  width: min(384px, calc(100% - 40px));
+  margin: clamp(30px, 10vh, 100px) auto 60px;
 }

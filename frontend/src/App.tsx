@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { api } from "@/lib/api";
+import { LoginForm } from "@/components/login-form";
 import AgentConnections from "@/components/AgentConnections";
 
 type Member = {
@@ -210,24 +211,22 @@ export default function App() {
             {errorNotice}
             <Button onClick={() => location.reload()}>Retry connection</Button>
           </div>
+        ) : mode === "login" ? (
+          <div className="login-shell">
+            <LoginForm onSubmit={authenticate} busy={busy} error={error} />
+          </div>
         ) : (
           <div className="auth-form">
             <div className="auth-symbol">
               <Layers2 size={26} strokeWidth={1.5} />
             </div>
             <h1>
-              {mode === "setup"
-                ? "Create your workspace"
-                : mode === "join"
-                  ? "Join your team"
-                  : "Sign in to your workspace"}
+              {mode === "setup" ? "Create your workspace" : "Join your team"}
             </h1>
             <p className="auth-description">
               {mode === "setup"
                 ? "A private workspace for your three-person team."
-                : mode === "join"
-                  ? "Set up your account to join the workspace."
-                  : "Sign in to your private team workspace."}
+                : "Set up your account to join the workspace."}
             </p>
             <form onSubmit={authenticate} className="form-stack">
               {mode === "setup" && (
@@ -242,17 +241,15 @@ export default function App() {
                   />
                 </label>
               )}
-              {mode !== "login" && (
-                <label>
-                  Your name
-                  <Input
-                    name="name"
-                    required
-                    maxLength={80}
-                    autoComplete="name"
-                  />
-                </label>
-              )}
+              <label>
+                Your name
+                <Input
+                  name="name"
+                  required
+                  maxLength={80}
+                  autoComplete="name"
+                />
+              </label>
               {mode !== "join" && (
                 <label>
                   Email
@@ -272,16 +269,12 @@ export default function App() {
                   required
                   minLength={12}
                   maxLength={128}
-                  autoComplete={
-                    mode === "login" ? "current-password" : "new-password"
-                  }
+                  autoComplete="new-password"
                 />
               </label>
-              {mode !== "login" && (
-                <p className="field-help">
-                  Use at least 12 characters. A passphrase works well.
-                </p>
-              )}
+              <p className="field-help">
+                Use at least 12 characters. A passphrase works well.
+              </p>
               {mode === "setup" && (
                 <label>
                   Setup key
@@ -300,19 +293,10 @@ export default function App() {
               {errorNotice}
               <Button type="submit" disabled={busy} className="auth-submit">
                 {busy ? <Loader2 className="spin" /> : null}
-                {mode === "setup"
-                  ? "Create workspace"
-                  : mode === "join"
-                    ? "Join workspace"
-                    : "Sign in"}
+                {mode === "setup" ? "Create workspace" : "Join workspace"}
                 {!busy && <ArrowRight size={16} />}
               </Button>
             </form>
-            {mode === "login" && (
-              <p className="auth-note">
-                New to the team? Ask your coordinator for an invitation.
-              </p>
-            )}
             {mode === "join" && (
               <a className="auth-note" href="/">
                 Already a member? Sign in
