@@ -85,10 +85,16 @@ def test_mcp_initialize_tools_and_activity_round_trip():
                     assert {tool.name for tool in tools.tools} == {
                         "check_connection",
                         "report_activity",
+                        "submit_plan",
                     }
+                    session_tools = [
+                        tool
+                        for tool in tools.tools
+                        if tool.name != "submit_plan"
+                    ]
                     assert all(
                         "member_id" not in str(tool.inputSchema)
-                        for tool in tools.tools
+                        for tool in session_tools
                     )
                     checked = await client.call_tool("check_connection", {})
                     assert not checked.isError
@@ -113,6 +119,33 @@ def test_mcp_initialize_tools_and_activity_round_trip():
                         again.structuredContent["session"]["id"]
                         == checked_data["session"]["id"]
                     )
+                    draft = await client.call_tool(
+                        "submit_plan",
+                        {
+                            "submission_key": "mcp-plan-v1",
+                            "title": "MCP plan",
+                            "tasks": [
+                                {
+                                    "key": "mcp-task",
+                                    "title": "Test MCP proposal",
+                                    "description": "Verify draft submission.",
+                                    "acceptance_criteria": [
+                                        "The proposal remains a draft."
+                                    ],
+                                    "suggested_owner_member_id": checked_data[
+                                        "member"
+                                    ]["id"],
+                                    "owner_rationale": "Owns this test.",
+                                    "context": "Protocol boundary test.",
+                                    "contracts": [],
+                                    "dependencies": [],
+                                }
+                            ],
+                        },
+                    )
+                    assert not draft.isError
+                    assert draft.structuredContent
+                    assert draft.structuredContent["status"] == "draft"
                     human.delete("/api/agent-credentials")
                     denied = await client.call_tool(
                         "report_activity", {"summary": "Old connection"}
@@ -125,6 +158,7 @@ def test_mcp_initialize_tools_and_activity_round_trip():
         assert len(sessions) == 1
         assert sessions[0]["summary"] == "Reading the approved task."
         assert sessions[0]["freshness"] == "unknown"
+        assert human.get("/api/plans").json()[0]["title"] == "MCP plan"
         json.dumps(sessions)
     finally:
         process.terminate()

@@ -1,12 +1,13 @@
 # Team workspace
 
-Private team setup, invitations, and sign-in — the first slice of [issue #2](https://github.com/best2135/15th-floor-survivors/issues/2). The next slice adds a member-scoped Codex MCP connector and reported work-session activity. Task execution and Linear/GitHub synchronization belong to later tickets.
+Private coordination for a three-person team using Linear, GitHub, and
+member-owned Codex work sessions.
 
 ## Run locally
 
 Install Python 3.12+, uv, Node 22.12+, and Docker Compose. Run commands from the repository root unless noted.
 
-1. Copy `.env.example` to `.env`. Generate a setup key with `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"` and place it in `SETUP_KEY`.
+1. Copy `.env.example` to `.env`. Run `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"` twice. Put separate values in `SETUP_KEY` and `PROVIDER_ENCRYPTION_KEY`.
 2. Start PostgreSQL: `docker compose up -d --wait`.
 3. Install Python dependencies: `uv sync --locked`.
 4. Apply migrations: `uv run alembic upgrade head`.
@@ -14,7 +15,7 @@ Install Python 3.12+, uv, Node 22.12+, and Docker Compose. Run commands from the
 6. In another terminal: `cd frontend`, `npm ci`, then `npm run dev`.
 7. Open http://localhost:5173. Create the workspace using your setup key, name, email, and a password of at least 12 characters.
 
-The coordinator can invite two teammates. Copy each single-use link and share it privately with its intended recipient. Links expire after 48 hours; revoke an invitation to free its reserved seat. No email is sent automatically. The key only initializes an empty database; remove it from the environment after setup. Ordinary sign-in uses email and password.
+The coordinator can invite two teammates. Copy each single-use link and share it privately with its intended recipient. Links expire after 48 hours; revoke an invitation to free its reserved seat. No email is sent automatically. `SETUP_KEY` only initializes an empty database and can be removed after setup. Retain `PROVIDER_ENCRYPTION_KEY` while provider credentials are stored. Ordinary sign-in uses email and password.
 
 Local links point to localhost and are for same-machine development. For teammates on separate computers, deploy the shared web/API service under HTTPS with an accessible URL, configure explicit origins, and set `SECURE_COOKIES=true`. Prefer a same-origin reverse proxy for `/api`; development PostgreSQL credentials are not for deployment. Keep the API and frontend on the same site for strict session cookies. Hosted deployment and Windows Electron packaging are later slices.
 
@@ -62,6 +63,24 @@ Read [AGENTS.md](AGENTS.md) for repository rules, [the spec](docs/spec.md) for s
 
 Follow [the connection guide](docs/codex-connection.md) to connect an existing client. Credentials stay in the OS credential store; only identity and reported activity appear in the website. Actual Windows verification remains outstanding for ticket #3.
 
+## Linear plan review
+
+The coordinator opens Plan review and supplies a restricted Linear personal
+API key, selects one team, and maps each workspace member. The key is encrypted
+with `PROVIDER_ENCRYPTION_KEY` and is never returned to the browser. Use a key
+limited to the selected team with the read/write access needed to create issues.
+
+The coordinator's Codex can submit a draft with the `submit_plan` MCP tool. A
+human coordinator edits and approves that draft in the app. Approved tasks are
+published through durable sync operations. An uncertain provider response is
+reconciled by the task's private marker before another create is attempted.
+Plans containing dependencies remain drafts until issue #8 adds dependency
+publication and execution rules.
+
+This private MVP uses one coordinator-owned personal API key. OAuth is required
+before distributing the app to unrelated workspaces. Real Linear verification
+still requires a coordinator-provided key and selected team.
+
 ## Project layout
 
 The backend follows the useful boundaries of the FastAPI full-stack template:
@@ -79,6 +98,9 @@ backend/
         workspace.py
         invitations.py
         agents.py
+        plans.py
+    integrations/
+      linear.py         # Linear GraphQL boundary
     core/
       config.py
       db.py
@@ -94,6 +116,10 @@ Python dependencies remain in the root uv project. Routes query SQLModel directl
 
 ### shadcn/ui
 
-Button, Input, and Dialog are already installed as source components and used by the app. `components.json` configures the shadcn CLI; Radix and the styling utilities are runtime dependencies. A package named `shadcn` is not needed at runtime.
+The app installs shadcn components as source under `frontend/src/components/ui`.
+`components.json` configures the shadcn CLI; Radix and the styling utilities are
+runtime dependencies. A package named `shadcn` is not needed at runtime.
 
-From `frontend`, the installation command for these components is `npx shadcn@latest add button input dialog`. They do not need reinstalling here. Add further components individually when a screen needs them, and preserve our existing styling rather than overwriting it. Use the installed transitions.dev skill for future motion work.
+Add components individually when a screen needs them, and preserve existing
+styling rather than overwriting it. Use the installed transitions.dev skill for
+future motion work.

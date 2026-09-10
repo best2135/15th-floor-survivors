@@ -6,6 +6,9 @@ os.environ["DATABASE_URL"] = os.environ.get(
     "local-development-only@localhost:54329/workspace_test",
 )
 os.environ["SETUP_KEY"] = "test-setup-key-with-at-least-32-characters"
+os.environ["PROVIDER_ENCRYPTION_KEY"] = (
+    "test-provider-key-with-at-least-32-characters"
+)
 os.environ["SECURE_COOKIES"] = "false"
 
 import pytest

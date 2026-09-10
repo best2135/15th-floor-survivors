@@ -1,7 +1,9 @@
+import base64
 import hashlib
 import secrets
 from datetime import timedelta
 
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException, Response
 from pwdlib import PasswordHash
 from sqlalchemy import text
@@ -16,6 +18,27 @@ dummy_hash = passwords.hash(secrets.token_urlsafe(32))
 
 def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def provider_cipher() -> Fernet:
+    encryption_key = settings.provider_encryption_key.get_secret_value()
+    if len(encryption_key) < 32:
+        raise HTTPException(503, "Provider encryption is not configured.")
+    key = hashlib.sha256(encryption_key.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def encrypt_provider_secret(secret: str) -> str:
+    return provider_cipher().encrypt(secret.encode()).decode()
+
+
+def decrypt_provider_secret(ciphertext: str) -> str:
+    try:
+        return provider_cipher().decrypt(ciphertext.encode()).decode()
+    except InvalidToken:
+        raise HTTPException(
+            503, "Reconnect Linear before publishing this plan."
+        ) from None
 
 
 def sign_in(db: Session, member: Member, response: Response) -> None:
