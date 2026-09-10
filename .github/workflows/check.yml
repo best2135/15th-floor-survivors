@@ -1,0 +1,55 @@
+name: Check workspace
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: test-password
+          POSTGRES_DB: workspace_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U workspace -d workspace_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://workspace:test-password@localhost:5432/workspace_test
+      TEST_DATABASE_URL: postgresql+psycopg://workspace:test-password@localhost:5432/workspace_test
+      BROWSER_DATABASE_URL: postgresql+psycopg://workspace:test-password@localhost:5432/workspace_browser_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: uv sync --locked
+      - run: uv run alembic upgrade head
+      - run: uv run ruff check backend tests migrations
+      - run: uv run ruff format --check backend tests migrations
+      - run: uv run ty check backend
+      - run: uv run pytest
+      - run: |
+          uv run python - <<'PY'
+          from backend.db import engine
+          with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
+              connection.exec_driver_sql('CREATE DATABASE workspace_browser_test')
+          PY
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run typecheck && npm run lint && npm run build
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-results
+          path: frontend/test-results

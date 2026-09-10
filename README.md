@@ -1,0 +1,59 @@
+# Team workspace
+
+Private team setup, invitations, and sign-in — the first slice of [issue #2](https://github.com/best2135/15th-floor-survivors/issues/2). Agent execution and Linear/GitHub synchronization belong to later tickets; the interface shows real membership only.
+
+## Run locally
+
+Install Python 3.12+, uv, Node 22.12+, and Docker Compose. Run commands from the repository root unless noted.
+
+1. Copy `.env.example` to `.env`. Generate a setup key with `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"` and place it in `SETUP_KEY`.
+2. Start PostgreSQL: `docker compose up -d --wait`.
+3. Install Python dependencies: `uv sync --locked`.
+4. Apply migrations: `uv run alembic upgrade head`.
+5. Start the API: `uv run uvicorn backend.app:app --reload`.
+6. In another terminal: `cd frontend`, `npm ci`, then `npm run dev`.
+7. Open http://localhost:5173. Create the workspace using your setup key, name, email, and a password of at least 12 characters.
+
+The coordinator can invite two teammates. Copy each single-use link and share it privately with its intended recipient. Links expire after 48 hours; revoke an invitation to free its reserved seat. No email is sent automatically. The key only initializes an empty database; remove it from the environment after setup. Ordinary sign-in uses email and password.
+
+Local links point to localhost and are for same-machine development. For teammates on separate computers, deploy the shared web/API service under HTTPS with an accessible URL, configure explicit origins, and set `SECURE_COOKIES=true`. Prefer a same-origin reverse proxy for `/api`; development PostgreSQL credentials are not for deployment. Keep the API and frontend on the same site for strict session cookies. Hosted deployment and Windows Electron packaging are later slices.
+
+## Verification
+
+Create isolated test databases once:
+
+```sh
+docker compose exec -T db createdb -U workspace workspace_test
+docker compose exec -T db createdb -U workspace workspace_browser_test
+```
+
+Use your shell to set `DATABASE_URL` to `postgresql+psycopg://workspace:local-development-only@localhost:54329/workspace_test`, then run `uv run alembic upgrade head`. Restore the normal development URL afterward. In PowerShell, use `$env:DATABASE_URL`; in Bash, prefix the command with `DATABASE_URL=...`.
+
+```sh
+uv run ruff check backend tests migrations
+uv run ruff format --check backend tests migrations
+uv run ty check backend
+uv run pytest
+```
+
+In `frontend`:
+
+```sh
+npm run typecheck
+npm run lint
+npm run build
+npx playwright install chromium
+npm test
+```
+
+The API tests reset data only in a database whose name ends in `_test`. Browser checks start their own servers and recreate the dedicated `_browser_test` schema. Never point these at a live database. Override `TEST_DATABASE_URL` and `BROWSER_DATABASE_URL` for other PostgreSQL hosts. Apply migrations to the API test database first; browser checks apply them automatically.
+
+Tests exercise the public API with PostgreSQL and the browser with the real API. CI repeats these checks. Browser screenshots and failure traces are written to the ignored test-results directory. Windows execution and packaging are not validated by Linux browser checks.
+
+## Authentication and scope
+
+Passwords use Argon2 through pwdlib. Opaque sessions are stored hashed in PostgreSQL, expire after seven days, and are revoked on sign-out. Invitations store only a token hash and bind the account to the coordinator's nominated email. Possession of the invitation is the admission credential; this release has no email delivery or email-verification provider. Mutation requests require a same-origin/allowlisted request plus the custom browser header. Sign-in is limited to ten attempts per email in fifteen minutes using PostgreSQL, without Redis.
+
+Self-service password recovery and a managed identity provider are not implemented. Workspace operators must arrange recovery before production use; do not expose a password-reset endpoint without a verified recovery channel. Expired auth records can be removed operationally; automated retention is deferred for this three-person slice.
+
+Read [AGENTS.md](AGENTS.md) for repository rules, [the spec](docs/spec.md) for scope, and [the auth decision](docs/adr/0004-private-workspace-authentication.md) for trade-offs.
