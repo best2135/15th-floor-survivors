@@ -24,7 +24,9 @@ def upgrade():
         sa.Column("workspace_id", sa.Integer(), nullable=False),
         sa.Column("name", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
         sa.Column("email", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-        sa.Column("password_hash", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
+        sa.Column(
+            "password_hash", sqlmodel.sql.sqltypes.AutoString(), nullable=False
+        ),
         sa.Column("role", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
         sa.Column("joined_at", sa.DateTime(), nullable=False),
         sa.CheckConstraint("role IN ('coordinator', 'member')"),
@@ -37,7 +39,9 @@ def upgrade():
     op.create_index(op.f("ix_member_email"), "member", ["email"], unique=True)
     op.create_table(
         "loginsession",
-        sa.Column("token_hash", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
+        sa.Column(
+            "token_hash", sqlmodel.sql.sqltypes.AutoString(), nullable=False
+        ),
         sa.Column("member_id", sa.Uuid(), nullable=False),
         sa.Column("expires_at", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(
@@ -46,7 +50,12 @@ def upgrade():
         ),
         sa.PrimaryKeyConstraint("token_hash"),
     )
-    op.create_index(op.f("ix_loginsession_member_id"), "loginsession", ["member_id"], unique=False)
+    op.create_index(
+        op.f("ix_loginsession_member_id"),
+        "loginsession",
+        ["member_id"],
+        unique=False,
+    )
 
 
 def downgrade():

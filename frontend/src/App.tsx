@@ -25,6 +25,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+import { api } from "@/lib/api";
+import AgentConnections from "@/components/AgentConnections";
+
 type Member = {
   id: string;
   name: string;
@@ -33,34 +36,6 @@ type Member = {
 };
 type Workspace = { name: string; current_member: Member; members: Member[] };
 type Invitation = { id: string; email: string; expires_at: string };
-
-async function api<T>(path: string, method = "GET", body?: object): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`/api${path}`, {
-      method,
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Requested-With": "workspace",
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new Error(
-      "Cannot reach your workspace. Check your connection and try again.",
-    );
-  }
-  if (!response.ok) {
-    const data = await response.json().catch(() => null);
-    throw new Error(
-      typeof data?.detail === "string"
-        ? data.detail
-        : "Check the information entered and try again.",
-    );
-  }
-  return response.status === 204 ? (undefined as T) : response.json();
-}
 
 function Avatar({ name, index = 0 }: { name: string; index?: number }) {
   return (
@@ -577,6 +552,7 @@ export default function App() {
               </div>
             ))}
           </section>
+          <AgentConnections members={workspace.members} />
           <div className="workspace-footer">
             <span>
               <ShieldCheck size={14} />

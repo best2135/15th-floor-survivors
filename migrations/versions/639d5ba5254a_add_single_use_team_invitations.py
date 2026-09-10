@@ -16,7 +16,9 @@ def upgrade():
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("workspace_id", sa.Integer(), nullable=False),
         sa.Column("email", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-        sa.Column("token_hash", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
+        sa.Column(
+            "token_hash", sqlmodel.sql.sqltypes.AutoString(), nullable=False
+        ),
         sa.Column("expires_at", sa.DateTime(), nullable=False),
         sa.Column("used", sa.Boolean(), nullable=False),
         sa.ForeignKeyConstraint(
@@ -26,7 +28,9 @@ def upgrade():
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("token_hash"),
     )
-    op.create_index(op.f("ix_invitation_email"), "invitation", ["email"], unique=False)
+    op.create_index(
+        op.f("ix_invitation_email"), "invitation", ["email"], unique=False
+    )
 
 
 def downgrade():

@@ -717,3 +717,78 @@ h1 {
     scroll-behavior: auto !important;
   }
 }
+
+.connections-section {
+  margin-top: 36px;
+}
+.connections-section .section-header {
+  gap: 16px;
+}
+.connections-section .field-help {
+  margin-top: 6px;
+}
+.connection-row {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  padding: 17px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.connection-person {
+  flex: 1;
+  min-width: 0;
+}
+.connection-person strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.connection-person p {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.connection-person time {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  margin-top: 6px;
+}
+.connection-status {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+.connection-status.reported {
+  color: light-dark(#45775d, #8aba9f);
+}
+.revoke-access {
+  margin-top: 10px;
+  color: var(--muted);
+}
+.connector-dialog {
+  max-width: 530px;
+}
+.connection-commands {
+  overflow-x: auto;
+  background: var(--background);
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.8;
+}
+@media (max-width: 720px) {
+  .connections-section .section-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .connection-row {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .connection-status {
+    max-width: 65px;
+    text-align: right;
+  }
+}

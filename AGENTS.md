@@ -6,13 +6,18 @@ Applies to this repository and its subdirectories only.
 
 - Read `docs/spec.md` for the approved scope and acceptance criteria, and `CONTEXT.md` for domain terms.
 - Inspect the implementation and all callers of the behavior being changed before choosing a fix. Reuse existing code before adding helpers or dependencies.
+- For transition work, read `.agents/skills/transitions-dev/SKILL.md` and use its matching recipe, hooks, and reduced-motion guard. Use transitions-polish when refining existing motion.
 - For UI changes, read `docs/linear-references.md`; match Linear's product typography, density, scrolling, and interaction behavior. Preserve keyboard access and reduced motion.
 - For architecture changes, read the relevant decision in `docs/adr/` and explain any proposed deviation.
 
 ## Implementation
 
+- Style Python according to PEP 8: four-space indentation, 79-character lines, snake_case functions and variables, PascalCase classes, and grouped imports. Use Ruff formatting and linting to keep this consistent.
+
 - Backend: Python, FastAPI, SQLModel/Pydantic, PostgreSQL, and uv. Follow the backend section of the spec for concurrency, validation, and persistence.
+- MCP servers: use standalone FastMCP 3 (`from fastmcp import FastMCP`), constrained to major version 3.
 - Frontend: React/TypeScript, Tailwind CSS, and shadcn/ui; Electron is a thin Windows wrapper around the same interface.
+- Keep `backend/app/main.py` limited to application assembly. Put routes in `api/routes`, shared request dependencies in `api/deps.py`, configuration/database/security in `core`, and SQLModel tables and schemas in `models.py`.
 - Keep one backend application. Use direct SQLModel queries and ordinary functions; add a shared abstraction only when actual callers need it.
 - Make the smallest complete change for the assigned task. Keep unrelated refactors out of its diff and comments limited to non-obvious reasons or constraints.
 - Keep task claims, approvals, context revisions, and ownership checks authoritative on the server. Use database transactions and constraints for concurrency correctness.
@@ -46,7 +51,7 @@ See `docs/agents/domain.md`.
 ## Current development commands
 
 - Setup, database creation, and environment instructions: `README.md`.
-- Backend: `uv run uvicorn backend.app:app --reload`; migrations: `uv run alembic upgrade head`.
+- Backend: `uv run uvicorn backend.app.main:app --reload`; migrations: `uv run alembic upgrade head`.
 - Backend checks: `uv run ruff check backend tests migrations`, `uv run ruff format --check backend tests migrations`, `uv run ty check backend`, and `uv run pytest`.
 - In `frontend`: `npm run dev`, `npm run typecheck`, `npm run lint`, `npm run build`, and `npm test`.
 - Tests delete data in their dedicated test databases; never override their URLs with a live database.
