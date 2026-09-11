@@ -35,72 +35,9 @@ from backend.app.models import (
     WorkSession,
     now,
 )
+from backend.app.task_details import handoff_view, handoff_workspace
 
 router = APIRouter(tags=["reviews"])
-
-
-def handoff_workspace(db: Session, handoff: ReviewHandoff) -> int:
-    claim = db.get(TaskClaim, handoff.claim_id)
-    task = db.get(PlanItem, claim.plan_item_id) if claim else None
-    proposal = db.get(PlanProposal, task.proposal_id) if task else None
-    if claim is None or task is None or proposal is None:
-        raise HTTPException(409, "Review handoff records are incomplete.")
-    return proposal.workspace_id
-
-
-def handoff_view(db: Session, handoff: ReviewHandoff) -> dict:
-    workspace_id = handoff_workspace(db, handoff)
-    connection = db.get(GitHubConnection, workspace_id)
-    claim = db.get(TaskClaim, handoff.claim_id)
-    task = db.get(PlanItem, claim.plan_item_id) if claim else None
-    if (
-        connection is None
-        or claim is None
-        or task is None
-        or task.linear_identifier is None
-    ):
-        raise HTTPException(409, "Reconnect GitHub to inspect this handoff.")
-    return {
-        "id": handoff.id,
-        "claim_id": handoff.claim_id,
-        "member_id": claim.member_id,
-        "task": {
-            "id": task.id,
-            "key": task.key,
-            "title": task.title,
-            "owner_member_id": task.suggested_owner_member_id,
-            "linear_identifier": task.linear_identifier,
-        },
-        "pull_number": handoff.pull_number,
-        "pull_request_url": handoff.pull_request_url,
-        "base_branch": handoff.base_branch,
-        "head_branch": handoff.head_branch,
-        "head_sha": handoff.head_sha,
-        "status": handoff.status,
-        "verification_evidence": handoff.verification_evidence,
-        "required_checks": connection.required_checks,
-        "required_checks_known": connection.required_checks_known,
-        "checks": handoff.checks,
-        "peer_review": handoff.peer_review,
-        "policy_status": handoff.policy_status,
-        "policy_violations": handoff.policy_violations,
-        "merge_commit_sha": handoff.merge_commit_sha,
-        "linear_sync_state": handoff.linear_sync_state,
-        "last_error": handoff.last_error,
-        "submitted_at": handoff.submitted_at,
-        "refreshed_at": handoff.refreshed_at,
-        "merged_at": handoff.merged_at,
-    }
-
-
-def handoff_for_task(db: Session, task_id: UUID) -> dict | None:
-    handoff = db.exec(
-        select(ReviewHandoff)
-        .join(TaskClaim, col(ReviewHandoff.claim_id) == col(TaskClaim.id))
-        .where(TaskClaim.plan_item_id == task_id)
-        .order_by(col(ReviewHandoff.submitted_at).desc())
-    ).first()
-    return handoff_view(db, handoff) if handoff else None
 
 
 def claim_records(

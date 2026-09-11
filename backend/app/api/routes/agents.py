@@ -21,6 +21,7 @@ from backend.app.models import (
     now,
     public_member,
 )
+from backend.app.task_details import session_report
 
 router = APIRouter(tags=["agents"])
 
@@ -72,23 +73,6 @@ def agent_identity(credential: CurrentAgent, db: Db):
     return {
         "member": public_member(member),
         "workspace": {"name": workspace.name if workspace else ""},
-    }
-
-
-def session_report(session: WorkSession, credential: AgentCredential) -> dict:
-    recent = (
-        session.last_reported_at > now() - timedelta(minutes=5)
-        and not credential.revoked
-        and credential.expires_at > now()
-        and not session.superseded
-    )
-    return {
-        "id": str(session.id),
-        "member_id": str(session.member_id),
-        "label": session.label,
-        "summary": session.summary,
-        "last_reported_at": session.last_reported_at,
-        "freshness": "recent" if recent else "unknown",
     }
 
 
