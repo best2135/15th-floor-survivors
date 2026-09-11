@@ -91,9 +91,11 @@ function suggestedMappings(
 export function PlanReview({
   members,
   coordinator,
+  onTaskSelect,
 }: {
   members: Member[];
   coordinator: boolean;
+  onTaskSelect: (taskId: string) => void;
 }) {
   const [connection, setConnection] = useState<LinearConnection | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -460,16 +462,27 @@ export function PlanReview({
                       <Badge variant="outline">{task.key}</Badge>
                       <CardTitle>{task.title}</CardTitle>
                     </div>
-                    {task.linear_url && (
-                      <a
-                        href={task.linear_url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {task.linear_identifier}
-                        <ArrowUpRight size={14} />
-                      </a>
-                    )}
+                    <div className="plan-task-actions">
+                      {draft.status === "approved" && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onTaskSelect(task.id)}
+                        >
+                          Details
+                        </Button>
+                      )}
+                      {task.linear_url && (
+                        <a
+                          href={task.linear_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {task.linear_identifier}
+                          <ArrowUpRight size={14} />
+                        </a>
+                      )}
+                    </div>
                   </CardHeader>
                   <CardContent>
                     <div className="plan-fields">

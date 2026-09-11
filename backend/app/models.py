@@ -122,6 +122,7 @@ class WorkSession(SQLModel, table=True):
     credential_id: UUID = Field(foreign_key="agentcredential.id")
     label: str
     summary: str = "Connection checked."
+    superseded: bool = False
     last_reported_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -312,6 +313,40 @@ class TaskClaim(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
     acknowledged_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
+class TaskReassignment(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("attempts >= 0"),
+        CheckConstraint(
+            "state IN ('pending', 'synced', 'failed', 'uncertain')"
+        ),
+        UniqueConstraint("plan_item_id", "request_key"),
+        Index(
+            "uq_taskreassignment_open",
+            "plan_item_id",
+            unique=True,
+            postgresql_where=text("state != 'synced'"),
+        ),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    plan_item_id: UUID = Field(foreign_key="planitem.id", index=True)
+    request_key: str
+    previous_owner_member_id: UUID = Field(foreign_key="member.id")
+    new_owner_member_id: UUID = Field(foreign_key="member.id")
+    initiated_by_id: UUID = Field(foreign_key="member.id")
+    unfinished_work: str
+    state: str = "pending"
+    attempts: int = 0
+    last_error: str | None = None
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    completed_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
@@ -750,6 +785,40 @@ class CoordinationDecisionView(SQLModel):
     resolved_at: datetime | None
 
 
+class ReassignmentInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    request_key: PlanKey
+    new_owner_member_id: UUID
+    unfinished_work: Detail
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if CREDENTIAL_PATTERN.search(self.unfinished_work):
+            raise ValueError(
+                "Unfinished-work handling must not include credentials."
+            )
+        return self
+
+
+class ReassignmentView(SQLModel):
+    id: UUID
+    task_id: UUID
+    request_key: str
+    previous_owner: PublicMember
+    new_owner: PublicMember
+    unfinished_work: str
+    state: Literal["pending", "synced", "failed", "uncertain"]
+    attempts: int
+    last_error: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class ResumeView(SQLModel):
+    claim: ClaimView | None
+    decisions: list[CoordinationDecisionView]
+
+
 class TaskDetailView(SQLModel):
     task: PlanItemView
     owner: PublicMember
@@ -757,3 +826,4 @@ class TaskDetailView(SQLModel):
     claim: ClaimView | None
     reports: list[TaskReportView]
     decisions: list[CoordinationDecisionView]
+    reassignment: ReassignmentView | None

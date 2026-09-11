@@ -1090,6 +1090,48 @@ h1 {
   grid-column: 2;
   color: var(--muted);
 }
+.reassignment-status,
+.reassignment-form {
+  display: grid;
+  gap: 11px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+.reassignment-status > div,
+.reassignment-form > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.reassignment-status h3,
+.reassignment-form h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.reassignment-status strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+.reassignment-status p {
+  color: var(--muted);
+}
+.reassignment-form label {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.reassignment-form [data-slot="textarea"] {
+  min-height: 88px;
+  background: var(--panel);
+}
+.reassignment-form > div {
+  justify-content: flex-end;
+}
 @media (max-width: 720px) {
   .context-grid {
     grid-template-columns: 1fr;
@@ -1314,7 +1356,12 @@ h1 {
   font-size: 17px;
   font-weight: 550;
 }
-.plan-task [data-slot="card-header"] > a {
+.plan-task-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.plan-task-actions > a {
   display: flex;
   align-items: center;
   gap: 5px;

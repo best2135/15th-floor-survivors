@@ -228,3 +228,20 @@ def issue_owner(api_key: str, issue_id: str) -> dict[str, str | None]:
     if assignee_id is not None and not isinstance(assignee_id, str):
         raise LinearAPIError("Linear returned invalid issue ownership.")
     return {"team_id": team["id"], "assignee_id": assignee_id}
+
+
+def assign_issue(api_key: str, issue_id: str, assignee_id: str) -> None:
+    result = graphql(
+        api_key,
+        """
+        mutation AssignIssue($issueId: String!, $assigneeId: String!) {
+          issueUpdate(id: $issueId, input: { assigneeId: $assigneeId }) {
+            success
+          }
+        }
+        """,
+        {"issueId": issue_id, "assigneeId": assignee_id},
+        mutation=True,
+    ).get("issueUpdate")
+    if not isinstance(result, dict) or not result.get("success"):
+        raise LinearUncertainError("Linear did not confirm reassignment.")

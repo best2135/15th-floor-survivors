@@ -89,3 +89,14 @@ def test_linear_issue_owner_validates_provider_shape(monkeypatch):
         "team_id": "linear-team-1",
         "assignee_id": "linear-drew",
     }
+
+
+def test_linear_assignment_requires_confirmed_mutation(monkeypatch):
+    monkeypatch.setattr(
+        linear.httpx,
+        "post",
+        lambda *args, **kwargs: response(
+            {"data": {"issueUpdate": {"success": True}}}
+        ),
+    )
+    linear.assign_issue("lin_api_test_key", "linear-issue-1", "linear-alice")

@@ -19,6 +19,8 @@ The second command stores an absolute checkout directory after PowerShell expand
 
 Restart Codex to load the connector. In Codex CLI, check `/mcp` for `team-workspace`; then ask Codex to use `check_connection`. It should return your member name, workspace, and work-session identifier. Ask it to call `report_activity` with a short work update. Refresh the web team's Work sessions section and confirm your report appears. Repeat with the existing Codex desktop interface.
 
+After reconnecting, `check_connection` also rebinds the member's single active claim to the new work session and returns its current context and coordination decisions. It does not replay failed writes. If reassignment invalidated the old claim, no claim is resumed.
+
 The coordinator's Codex can use `submit_plan` to create a draft for human review. After a coordinator approves and synchronizes a plan, an assigned member's Codex uses `claim_task` with the task ID plus its branch and worktree references. The returned context package identifies its revision and points the agent to `AGENTS.md`. After reading that package, the repository instructions, and relevant local code, the same session calls `acknowledge_context` with the returned claim and context revision IDs.
 
 For acknowledged claims, use `report_task_progress` for concise progress and `report_task_blocker` for implementation, scope, or contract blockers. Changed-file and contract references produce overlap warnings without uploading file contents. Scope and contract blockers enter the coordinator's decision queue and keep affected context unavailable until reassessment. Use `get_claim_decisions` to retrieve open questions and durable resolutions.
@@ -36,6 +38,8 @@ Keep summaries short and free of secrets, source code, or full conversations. Th
 ## Reconnect or revoke
 
 Run `login` again to replace the credential; previous connections are revoked. In the web UI, Revoke my agent access rejects future reports from that credential. It does not stop editing on the local computer. Session history is retained; the latest report per member is shown. Revoked access is shown as Unknown.
+
+The coordinator can reassign unfinished work from task details after recording how the old branch/worktree should be handled. The old claim is invalidated before Linear synchronization. A confirmed owner update creates a new context revision for the replacement owner; uncertain provider responses remain visible and use an explicit retry.
 
 If access expires or is revoked, reconnect in the terminal and restart Codex. Network failures return a generic tool error rather than a fabricated status report. The connector does not replay failed activity updates automatically.
 

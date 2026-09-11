@@ -61,7 +61,13 @@ Read [AGENTS.md](AGENTS.md) for repository rules, [the spec](docs/spec.md) for s
 
 ## Codex work sessions
 
-Follow [the connection guide](docs/codex-connection.md) to connect an existing client. Credentials stay in the OS credential store; only identity and reported activity appear in the website. Actual Windows verification remains outstanding for ticket #3.
+Follow [the connection guide](docs/codex-connection.md) to connect an existing client. Credentials stay in the OS credential store; only identity and reported activity appear in the website. Actual Windows verification remains tracked in ticket #11.
+
+Reconnecting replaces the member's agent credential and lets `check_connection`
+resume one durable active claim with its current context and decisions. Coordinator
+reassignment immediately invalidates the old claim, records unfinished-work
+handling, retries uncertain Linear ownership updates, and creates a new context
+revision only after Linear confirms the replacement owner.
 
 ## Linear plan review
 
