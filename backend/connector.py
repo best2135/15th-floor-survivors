@@ -3,7 +3,7 @@
 import argparse
 import getpass
 import sys
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -51,6 +51,8 @@ def build_mcp(server: str, token: str) -> FastMCP:
             "The coordinator's agent may use submit_plan to create a draft. "
             "Use claim_task only for approved work. Read its context, "
             "AGENTS.md, and relevant local code before acknowledge_context. "
+            "Use report_task_progress and report_task_blocker for claimed "
+            "work. Retrieve coordinator resolutions with get_claim_decisions. "
             "Exclude credentials, source code and full conversations. "
             "Reports do not prove ongoing execution. No background loop."
         ),
@@ -154,6 +156,61 @@ def build_mcp(server: str, token: str) -> FastMCP:
             f"/api/agent/claims/{claim_id}/acknowledgments",
             {"context_revision_id": context_revision_id},
         )
+
+    @mcp.tool()
+    async def report_task_progress(
+        claim_id: str,
+        report_key: str,
+        summary: str,
+        changed_files: list[str] | None = None,
+        contracts: list[str] | None = None,
+        evidence: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Persist concise progress for the active claimed task."""
+        return await request(
+            f"/api/agent/claims/{claim_id}/reports",
+            {
+                "report_key": report_key,
+                "kind": "progress",
+                "summary": summary,
+                "changed_files": changed_files or [],
+                "contracts": contracts or [],
+                "evidence": evidence or [],
+            },
+        )
+
+    @mcp.tool()
+    async def report_task_blocker(
+        claim_id: str,
+        report_key: str,
+        blocker_kind: str,
+        summary: str,
+        changed_files: list[str] | None = None,
+        contracts: list[str] | None = None,
+        evidence: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Report an implementation, scope, or contract blocker."""
+        return await request(
+            f"/api/agent/claims/{claim_id}/reports",
+            {
+                "report_key": report_key,
+                "kind": "blocker",
+                "blocker_kind": blocker_kind,
+                "summary": summary,
+                "changed_files": changed_files or [],
+                "contracts": contracts or [],
+                "evidence": evidence or [],
+            },
+        )
+
+    @mcp.tool()
+    async def get_claim_decisions(claim_id: str) -> dict[str, Any]:
+        """Retrieve open and resolved coordinator decisions for a claim."""
+        decisions = cast(
+            list[dict[str, Any]],
+            await request(f"/api/agent/claims/{claim_id}/decisions"),
+        )
+        return {"decisions": decisions}
 
     return mcp
 

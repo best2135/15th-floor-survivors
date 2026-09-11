@@ -134,6 +134,9 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         "check_connection",
                         "claim_task",
                         "acknowledge_context",
+                        "report_task_progress",
+                        "report_task_blocker",
+                        "get_claim_decisions",
                         "report_activity",
                         "submit_plan",
                     }
@@ -250,6 +253,76 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         ]
                         == 1
                     )
+                    progress = await client.call_tool(
+                        "report_task_progress",
+                        {
+                            "claim_id": claimed.structuredContent["id"],
+                            "report_key": "mcp-progress-1",
+                            "summary": "Implementing the approved task.",
+                            "changed_files": ["backend/app/models.py"],
+                        },
+                    )
+                    assert not progress.isError
+                    repeated_progress = await client.call_tool(
+                        "report_task_progress",
+                        {
+                            "claim_id": claimed.structuredContent["id"],
+                            "report_key": "mcp-progress-1",
+                            "summary": "Implementing the approved task.",
+                            "changed_files": ["backend/app/models.py"],
+                        },
+                    )
+                    assert (
+                        repeated_progress.structuredContent["id"]
+                        == (progress.structuredContent["id"])
+                    )
+                    blocker = await client.call_tool(
+                        "report_task_blocker",
+                        {
+                            "claim_id": claimed.structuredContent["id"],
+                            "report_key": "mcp-contract-blocker",
+                            "blocker_kind": "contract",
+                            "summary": "The approved response needs review.",
+                            "contracts": ["GET /shared"],
+                            "evidence": [
+                                "https://github.com/example/repo/pull/10"
+                            ],
+                        },
+                    )
+                    assert not blocker.isError
+                    decisions = await client.call_tool(
+                        "get_claim_decisions",
+                        {"claim_id": claimed.structuredContent["id"]},
+                    )
+                    assert (
+                        decisions.structuredContent["decisions"][0]["status"]
+                        == "open"
+                    )
+                    decision_id = decisions.structuredContent["decisions"][0][
+                        "id"
+                    ]
+                    resolved = human.post(
+                        f"/api/decisions/{decision_id}/resolve",
+                        json={"resolution": "Keep the approved response."},
+                    )
+                    assert resolved.status_code == 200
+                    decisions = await client.call_tool(
+                        "get_claim_decisions",
+                        {"claim_id": claimed.structuredContent["id"]},
+                    )
+                    assert (
+                        decisions.structuredContent["decisions"][0]["status"]
+                        == "resolved"
+                    )
+                    denied_report = await client.call_tool(
+                        "report_task_progress",
+                        {
+                            "claim_id": str(uuid4()),
+                            "report_key": "wrong-claim",
+                            "summary": "Writing another claim.",
+                        },
+                    )
+                    assert denied_report.isError
                     human.delete("/api/agent-credentials")
                     denied = await client.call_tool(
                         "report_activity", {"summary": "Old connection"}
@@ -260,7 +333,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
         asyncio.run(protocol())
         sessions = human.get("/api/work-sessions").json()
         assert len(sessions) == 1
-        assert sessions[0]["summary"] == "Reading the approved task."
+        assert sessions[0]["summary"] == "The approved response needs review."
         assert sessions[0]["freshness"] == "unknown"
         assert human.get("/api/plans").json()[0]["title"] == "MCP plan"
         json.dumps(sessions)

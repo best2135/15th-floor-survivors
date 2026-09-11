@@ -8,6 +8,7 @@ import {
 import {
   ArrowRight,
   Check,
+  CircleHelp,
   ClipboardCheck,
   Copy,
   Layers2,
@@ -53,6 +54,7 @@ import {
 import { api } from "@/lib/api";
 import { LoginForm } from "@/components/login-form";
 import AgentConnections, { ConnectCodex } from "@/components/AgentConnections";
+import { DecisionQueue } from "@/components/DecisionQueue";
 import { PlanReview } from "@/components/PlanReview";
 import { TaskDetails, type ClaimSummary } from "@/components/TaskDetails";
 
@@ -114,7 +116,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [page, setPage] = useState<"team" | "plans">("team");
+  const [page, setPage] = useState<"team" | "plans" | "decisions">("team");
   const [activeView, setActiveView] = useState<"members" | "activity">(
     "members",
   );
@@ -427,6 +429,16 @@ export default function App() {
         >
           <ClipboardCheck size={16} /> Plan review
         </Button>
+        <Button
+          variant="ghost"
+          className={`nav-item nav-decisions ${
+            page === "decisions" ? "active" : ""
+          }`}
+          aria-current={page === "decisions" ? "page" : undefined}
+          onClick={() => setPage("decisions")}
+        >
+          <CircleHelp size={16} /> Decisions
+        </Button>
         <div className="sidebar-bottom">
           <div className="profile">
             <MemberAvatar name={workspace.current_member.name} />
@@ -443,12 +455,20 @@ export default function App() {
           <div className="breadcrumb">
             {page === "team" ? (
               <Users size={15} />
-            ) : (
+            ) : page === "plans" ? (
               <ClipboardCheck size={15} />
+            ) : (
+              <CircleHelp size={15} />
             )}
             <span>Workspace</span>
             <span className="slash">/</span>
-            <strong>{page === "team" ? "Team overview" : "Plan review"}</strong>
+            <strong>
+              {page === "team"
+                ? "Team overview"
+                : page === "plans"
+                  ? "Plan review"
+                  : "Decision queue"}
+            </strong>
           </div>
           <Button
             variant="ghost"
@@ -680,10 +700,15 @@ export default function App() {
                 <span>3 seats · Private workspace</span>
               </div>
             </>
-          ) : (
+          ) : page === "plans" ? (
             <PlanReview
               members={workspace.members}
               coordinator={Boolean(coordinator)}
+            />
+          ) : (
+            <DecisionQueue
+              coordinator={Boolean(coordinator)}
+              onTaskSelect={setSelectedTaskId}
             />
           )}
         </main>

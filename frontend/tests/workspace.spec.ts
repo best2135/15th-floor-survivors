@@ -383,7 +383,8 @@ test("team tables open claimed task context", async ({ page }) => {
     contracts: ["POST /api/agent/claims is idempotent."],
     dependencies: [],
     upstream_evidence: [],
-    blockers: [],
+    blockers: ["The shared response shape must change."],
+    valid: false,
     repository_instructions: ["AGENTS.md"],
   };
   const claim = {
@@ -437,6 +438,44 @@ test("team tables open claimed task context", async ({ page }) => {
         owner,
         context,
         claim,
+        reports: [
+          {
+            id: "f8b192d3-f2ed-4b9d-a82a-35cff6c7aabb",
+            report_key: "contract-blocker",
+            kind: "blocker",
+            blocker_kind: "contract",
+            summary: "The shared response shape must change.",
+            changed_files: ["backend/app/models.py"],
+            contracts: ["POST /api/agent/claims is idempotent."],
+            evidence: ["https://github.com/example/repo/pull/10"],
+            created_at: "2026-09-11T06:07:00Z",
+            author: owner,
+            freshness: "recent",
+            overlaps: [
+              {
+                task_id: "741e2655-c50d-41cb-8730-b90386d52d97",
+                key: "claim-ui",
+                title: "Show task claims",
+                reasons: ["Changed file: backend/app/models.py"],
+              },
+            ],
+          },
+        ],
+        decisions: [
+          {
+            id: "c7130c70-3c00-44a7-91d4-ec4977c321f0",
+            kind: "contract",
+            status: "open",
+            summary: "The shared response shape must change.",
+            evidence: ["https://github.com/example/repo/pull/10"],
+            affected_tasks: [],
+            reported_by: owner,
+            created_at: "2026-09-11T06:07:00Z",
+            resolution: null,
+            resolved_by: null,
+            resolved_at: null,
+          },
+        ],
       },
     }),
   );
@@ -449,10 +488,15 @@ test("team tables open claimed task context", async ({ page }) => {
     page.getByRole("heading", { name: "Build task claims" }),
   ).toBeVisible();
   await expect(page.getByText("Acknowledged r1")).toBeVisible();
+  await expect(page.getByText("Reassessment required")).toBeVisible();
   await expect(page.getByText("Approved spec")).toBeVisible();
   await expect(
     page.getByText("POST /api/agent/claims is idempotent."),
   ).toBeVisible();
+  await expect(
+    page.getByText("The shared response shape must change.").first(),
+  ).toBeVisible();
+  await expect(page.getByText(/Possible overlap with claim-ui/)).toBeVisible();
   await page.waitForTimeout(250);
   await page.screenshot({
     path: test.info().outputPath("task-context.png"),
@@ -462,4 +506,91 @@ test("team tables open claimed task context", async ({ page }) => {
   await page.getByRole("tab", { name: "Activity" }).click();
   await expect(page.getByText("Revision 1")).toBeVisible();
   await expect(page.getByText("Acknowledged", { exact: true })).toBeVisible();
+});
+
+test("coordinator resolves a shared decision", async ({ page }) => {
+  const setup = await page.request.post("/api/setup", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      setup_key: "browser-test-setup-key-with-32-characters",
+      workspace_name: "15th Floor",
+      name: "Drew",
+      email: "drew@example.com",
+      password: "correct horse battery staple",
+    },
+  });
+  if (setup.status() === 409) {
+    await page.request.post("/api/login", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        email: "drew@example.com",
+        password: "correct horse battery staple",
+      },
+    });
+  }
+  let decision = {
+    id: "c7130c70-3c00-44a7-91d4-ec4977c321f0",
+    kind: "contract",
+    status: "open",
+    summary: "The shared response shape must change.",
+    evidence: ["https://github.com/example/repo/pull/10"],
+    affected_tasks: [
+      {
+        id: "b859a25e-89a4-42eb-bb76-3aa96e6ec7dd",
+        key: "reports-api",
+        title: "Build task reports",
+      },
+    ],
+    reported_by: { id: "member-1", name: "Alice" },
+    created_at: "2026-09-11T06:07:00Z",
+    resolution: null as string | null,
+    resolved_by: null as { id: string; name: string } | null,
+    resolved_at: null as string | null,
+  };
+  let loads = 0;
+  await page.route("**/api/decisions", (route) => {
+    loads += 1;
+    return loads <= 2
+      ? route.abort("connectionfailed")
+      : route.fulfill({ json: [decision] });
+  });
+  await page.route("**/api/decisions/**/resolve", async (route) => {
+    decision = {
+      ...decision,
+      status: "resolved",
+      resolution: route.request().postDataJSON().resolution,
+      resolved_by: { id: "member-2", name: "Drew" },
+      resolved_at: "2026-09-11T06:10:00Z",
+    };
+    await route.fulfill({ json: decision });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Decisions" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Decision queue" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh decisions" }).click();
+  await expect(
+    page.getByText("The shared response shape must change."),
+  ).toBeVisible();
+  await page.getByPlaceholder("Search decisions").fill("missing");
+  await expect(
+    page.getByText("No decisions match your search and filter."),
+  ).toBeVisible();
+  await page.getByPlaceholder("Search decisions").clear();
+  await page.getByRole("button", { name: "Resolve" }).click();
+  await page.getByLabel("Resolution").fill("Keep the approved response shape.");
+  await page.getByRole("button", { name: "Save resolution" }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Filter decisions by status").click();
+  await page.getByRole("option", { name: "All decisions" }).click();
+  await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Resolution: Keep the approved response shape."),
+  ).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("decision-queue.png"),
+    fullPage: true,
+  });
 });
