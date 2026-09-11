@@ -26,6 +26,19 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -100,9 +113,10 @@ function moveTabPill(list: HTMLDivElement, animate: boolean) {
 export default function App() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [mode, setMode] = useState<
-    "loading" | "setup" | "login" | "join" | "error"
+    "loading" | "welcome" | "setup" | "login" | "invite" | "join" | "error"
   >("loading");
-  const [joinToken] = useState(() =>
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [joinToken, setJoinToken] = useState(() =>
     location.pathname === "/join" ? location.hash.slice(1) : "",
   );
   const [theme, setTheme] = useState(
@@ -172,12 +186,9 @@ export default function App() {
       try {
         const status = await api<{ required: boolean }>("/setup");
         if (!active) return;
+        setSetupRequired(status.required);
         if (joinToken) {
           setMode("join");
-          return;
-        }
-        if (status.required) {
-          setMode("setup");
           return;
         }
         const response = await fetch("/api/workspace", {
@@ -185,7 +196,17 @@ export default function App() {
         });
         if (!active) return;
         if (response.status === 401) {
-          setMode("login");
+          if (location.pathname === "/login") setMode("login");
+          else if (location.pathname === "/join") setMode("invite");
+          else if (location.pathname === "/signup") setMode("welcome");
+          else if (location.pathname === "/create-workspace" && status.required)
+            setMode("setup");
+          else {
+            if (location.pathname === "/create-workspace") {
+              setError("This server already has a workspace.");
+            }
+            setMode(status.required ? "welcome" : "login");
+          }
           return;
         }
         if (!response.ok)
@@ -203,6 +224,15 @@ export default function App() {
       active = false;
     };
   }, [joinToken]);
+
+  function showAuth(
+    next: "welcome" | "setup" | "login" | "invite",
+    path: string,
+  ) {
+    setError("");
+    history.replaceState(null, "", path);
+    setMode(next);
+  }
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -225,6 +255,31 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function useInvitation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = String(
+      new FormData(event.currentTarget).get("invitation") || "",
+    ).trim();
+    let token = value;
+    try {
+      const url = new URL(value);
+      if (url.origin !== location.origin || url.pathname !== "/join") {
+        throw new Error();
+      }
+      token = url.hash.slice(1);
+    } catch {
+      if (value.includes("://")) token = "";
+    }
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(token)) {
+      setError("Paste the invitation link sent by your coordinator.");
+      return;
+    }
+    setJoinToken(token);
+    setError("");
+    history.replaceState(null, "", `/join#${token}`);
+    setMode("join");
   }
 
   async function createInvitation(event: FormEvent<HTMLFormElement>) {
@@ -293,100 +348,223 @@ export default function App() {
             {errorNotice}
             <Button onClick={() => location.reload()}>Retry connection</Button>
           </div>
-        ) : mode === "login" ? (
+        ) : mode === "welcome" || mode === "login" ? (
+          <div className="login-shell auth-access-shell">
+            <Tabs
+              value={mode === "login" ? "signin" : "signup"}
+              onValueChange={(value) =>
+                value === "signin"
+                  ? showAuth("login", "/login")
+                  : showAuth("welcome", "/signup")
+              }
+            >
+              <TabsList className="auth-mode-tabs">
+                <TabsTrigger value="signin">Sign in</TabsTrigger>
+                <TabsTrigger value="signup">Sign up</TabsTrigger>
+              </TabsList>
+              <TabsContent value="signin">
+                <LoginForm onSubmit={authenticate} busy={busy} error={error} />
+              </TabsContent>
+              <TabsContent value="signup">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>
+                      <h1>Sign up</h1>
+                    </CardTitle>
+                    <CardDescription>
+                      Create the first workspace or join one with an invitation.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <FieldGroup>
+                      <Field>
+                        <Button
+                          onClick={() => showAuth("setup", "/create-workspace")}
+                          disabled={!setupRequired}
+                        >
+                          Create workspace
+                        </Button>
+                        <FieldDescription>
+                          {setupRequired
+                            ? "Become the coordinator of this new workspace."
+                            : "Workspace creation is complete. Sign in or join with an invitation."}
+                        </FieldDescription>
+                      </Field>
+                      <Field>
+                        <Button
+                          variant="secondary"
+                          onClick={() => showAuth("invite", "/join")}
+                        >
+                          Join workspace
+                        </Button>
+                        <FieldDescription>
+                          Use the invitation sent by your coordinator.
+                        </FieldDescription>
+                      </Field>
+                      {errorNotice}
+                    </FieldGroup>
+                  </CardContent>
+                </Card>
+              </TabsContent>
+            </Tabs>
+          </div>
+        ) : mode === "invite" ? (
           <div className="login-shell">
-            <LoginForm onSubmit={authenticate} busy={busy} error={error} />
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  <h1>Join a workspace</h1>
+                </CardTitle>
+                <CardDescription>
+                  Paste the private invitation link your coordinator sent you.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={useInvitation}>
+                  <FieldGroup>
+                    <Field>
+                      <FieldLabel htmlFor="invitation-link">
+                        Invitation link
+                      </FieldLabel>
+                      <Input
+                        id="invitation-link"
+                        name="invitation"
+                        placeholder={`${location.origin}/join#…`}
+                        autoFocus
+                        required
+                      />
+                    </Field>
+                    {errorNotice}
+                    <Field>
+                      <Button type="submit">
+                        Continue <ArrowRight size={16} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => showAuth("welcome", "/signup")}
+                      >
+                        Back to access options
+                      </Button>
+                    </Field>
+                  </FieldGroup>
+                </form>
+              </CardContent>
+            </Card>
           </div>
         ) : (
-          <div className="auth-form">
-            <div className="auth-symbol">
-              <Layers2 size={26} strokeWidth={1.5} />
-            </div>
-            <h1>
-              {mode === "setup" ? "Create your workspace" : "Join your team"}
-            </h1>
-            <p className="auth-description">
-              {mode === "setup"
-                ? "A private workspace for your three-person team."
-                : "Set up your account to join the workspace."}
-            </p>
-            <form onSubmit={authenticate} className="form-stack">
-              {mode === "setup" && (
-                <label>
-                  Workspace name
-                  <Input
-                    name="workspace_name"
-                    required
-                    maxLength={80}
-                    placeholder="e.g. 15th Floor"
-                    autoFocus
-                  />
-                </label>
-              )}
-              <label>
-                Your name
-                <Input
-                  name="name"
-                  required
-                  maxLength={80}
-                  autoComplete="name"
-                />
-              </label>
-              {mode !== "join" && (
-                <label>
-                  Email
-                  <Input
-                    type="email"
-                    name="email"
-                    required
-                    autoComplete="email"
-                  />
-                </label>
-              )}
-              <label>
-                Password
-                <Input
-                  type="password"
-                  name="password"
-                  required
-                  minLength={12}
-                  maxLength={128}
-                  autoComplete="new-password"
-                />
-              </label>
-              <p className="field-help">
-                Use at least 12 characters. A passphrase works well.
-              </p>
-              {mode === "setup" && (
-                <label>
-                  Setup key
-                  <Input
-                    type="password"
-                    name="setup_key"
-                    required
-                    minLength={32}
-                    autoComplete="off"
-                  />
-                  <span className="field-help">
-                    Use the one-time key configured by your workspace operator.
-                  </span>
-                </label>
-              )}
-              {errorNotice}
-              <Button type="submit" disabled={busy} className="auth-submit">
-                {busy ? <Loader2 className="spin" /> : null}
-                {mode === "setup" ? "Create workspace" : "Join workspace"}
-                {!busy && <ArrowRight size={16} />}
-              </Button>
-            </form>
-            {mode === "join" && (
-              <a className="auth-note" href="/">
-                Already a member? Sign in
-              </a>
-            )}
-            <div className="private-note">
-              <ShieldCheck size={14} /> Private by invitation
-            </div>
+          <div className="login-shell">
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  <h1>
+                    {mode === "setup"
+                      ? "Create a workspace"
+                      : "Create your member account"}
+                  </h1>
+                </CardTitle>
+                <CardDescription>
+                  {mode === "setup"
+                    ? "First-time setup creates the coordinator account."
+                    : "Your invitation already identifies the workspace and email."}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={authenticate}>
+                  <FieldGroup>
+                    {mode === "setup" && (
+                      <Field>
+                        <FieldLabel htmlFor="workspace-name">
+                          Workspace name
+                        </FieldLabel>
+                        <Input
+                          id="workspace-name"
+                          name="workspace_name"
+                          required
+                          maxLength={80}
+                          placeholder="e.g. 15th Floor"
+                          autoFocus
+                        />
+                      </Field>
+                    )}
+                    <Field>
+                      <FieldLabel htmlFor="account-name">Your name</FieldLabel>
+                      <Input
+                        id="account-name"
+                        name="name"
+                        required
+                        maxLength={80}
+                        autoComplete="name"
+                      />
+                    </Field>
+                    {mode === "setup" && (
+                      <Field>
+                        <FieldLabel htmlFor="account-email">Email</FieldLabel>
+                        <Input
+                          id="account-email"
+                          type="email"
+                          name="email"
+                          required
+                          autoComplete="email"
+                        />
+                      </Field>
+                    )}
+                    <Field>
+                      <FieldLabel htmlFor="account-password">
+                        Password
+                      </FieldLabel>
+                      <Input
+                        id="account-password"
+                        type="password"
+                        name="password"
+                        required
+                        minLength={12}
+                        maxLength={128}
+                        autoComplete="new-password"
+                      />
+                      <FieldDescription>
+                        Use at least 12 characters. A passphrase works well.
+                      </FieldDescription>
+                    </Field>
+                    {mode === "setup" && (
+                      <Field>
+                        <FieldLabel htmlFor="setup-key">Setup key</FieldLabel>
+                        <Input
+                          id="setup-key"
+                          type="password"
+                          name="setup_key"
+                          required
+                          minLength={32}
+                          autoComplete="off"
+                        />
+                        <FieldDescription>
+                          Use the key configured by this workspace operator.
+                        </FieldDescription>
+                      </Field>
+                    )}
+                    {errorNotice}
+                    <Field>
+                      <Button type="submit" disabled={busy}>
+                        {busy && <Loader2 className="spin" />}
+                        {mode === "setup"
+                          ? "Create workspace"
+                          : "Create member account"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setJoinToken("");
+                          showAuth("welcome", "/signup");
+                        }}
+                      >
+                        Back to access options
+                      </Button>
+                    </Field>
+                  </FieldGroup>
+                </form>
+              </CardContent>
+            </Card>
           </div>
         )}
       </div>
@@ -480,7 +658,7 @@ export default function App() {
               try {
                 await api("/logout", "POST");
                 setWorkspace(null);
-                setMode("login");
+                showAuth("login", "/login");
               } catch (e) {
                 setError((e as Error).message);
               }

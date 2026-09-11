@@ -73,7 +73,7 @@ export function LoginForm({
                   {busy && <Loader2 className="spin" />}Sign in
                 </Button>
                 <FieldDescription className="text-center">
-                  Need an account? Ask your coordinator for an invitation.
+                  Use an existing workspace account.
                 </FieldDescription>
               </Field>
             </FieldGroup>
