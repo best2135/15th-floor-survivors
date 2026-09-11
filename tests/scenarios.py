@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
@@ -65,7 +66,7 @@ def setup_coordinator() -> WorkspaceScenario:
     return WorkspaceScenario(coordinator=coordinator, member=member)
 
 
-def ready_task(monkeypatch):
+def ready_task(monkeypatch: pytest.MonkeyPatch) -> ClaimScenario:
     from backend.app import plan_sync
     from backend.app.api.routes import plans
 
@@ -148,7 +149,7 @@ def ready_task(monkeypatch):
     )
 
 
-def ready_claims(monkeypatch):
+def ready_claims(monkeypatch: pytest.MonkeyPatch) -> TeamClaimScenario:
     from backend.app import plan_sync
     from backend.app.api.routes import claims, plans
 
