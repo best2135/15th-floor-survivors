@@ -317,6 +317,66 @@ class TaskClaim(SQLModel, table=True):
     )
 
 
+class TaskReport(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("kind IN ('progress', 'blocker')"),
+        CheckConstraint(
+            "blocker_kind IS NULL OR blocker_kind IN "
+            "('implementation', 'scope', 'contract')"
+        ),
+        UniqueConstraint("claim_id", "report_key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    claim_id: UUID = Field(foreign_key="taskclaim.id", index=True)
+    context_revision_id: UUID = Field(foreign_key="contextrevision.id")
+    report_key: str
+    kind: str
+    blocker_kind: str | None = None
+    summary: str
+    changed_files: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    contracts: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    evidence: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class CoordinationDecision(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("kind IN ('scope', 'contract')"),
+        CheckConstraint("status IN ('open', 'resolved')"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    report_id: UUID = Field(foreign_key="taskreport.id", unique=True)
+    kind: str
+    status: str = "open"
+    affected_task_ids: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    resolution: str | None = None
+    resolved_by_id: UUID | None = Field(default=None, foreign_key="member.id")
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    resolved_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
 class Credentials(SQLModel):
     model_config = SQLModelConfig(extra="forbid")
     email: EmailStr
@@ -585,6 +645,7 @@ class ContextPackageView(SQLModel):
     dependencies: list[str]
     upstream_evidence: list[str]
     blockers: list[str]
+    valid: bool
     repository_instructions: list[str]
 
 
@@ -610,8 +671,89 @@ class ClaimView(SQLModel):
     context: ContextPackageView
 
 
+class TaskReportInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    report_key: PlanKey
+    kind: Literal["progress", "blocker"]
+    blocker_kind: Literal["implementation", "scope", "contract"] | None = None
+    summary: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=280),
+    ]
+    changed_files: list[WorkReference] = Field(
+        default_factory=list, max_length=50
+    )
+    contracts: list[Detail] = Field(default_factory=list, max_length=20)
+    evidence: list[WorkReference] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def valid_report(self) -> Self:
+        if self.kind == "blocker" and self.blocker_kind is None:
+            raise ValueError("Blocker reports require a blocker kind.")
+        if self.kind == "progress" and self.blocker_kind is not None:
+            raise ValueError("Progress reports cannot set a blocker kind.")
+        content = [
+            self.summary,
+            *self.changed_files,
+            *self.contracts,
+            *self.evidence,
+        ]
+        if any(CREDENTIAL_PATTERN.search(value) for value in content):
+            raise ValueError("Task reports must not include credentials.")
+        return self
+
+
+class DecisionResolutionInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    resolution: Detail
+
+
+class OverlapView(SQLModel):
+    task_id: UUID
+    key: str
+    title: str
+    reasons: list[str]
+
+
+class TaskReportView(SQLModel):
+    id: UUID
+    report_key: str
+    kind: Literal["progress", "blocker"]
+    blocker_kind: Literal["implementation", "scope", "contract"] | None
+    summary: str
+    changed_files: list[str]
+    contracts: list[str]
+    evidence: list[str]
+    created_at: datetime
+    author: PublicMember
+    freshness: Literal["recent", "unknown"]
+    overlaps: list[OverlapView]
+
+
+class DecisionTaskView(SQLModel):
+    id: UUID
+    key: str
+    title: str
+
+
+class CoordinationDecisionView(SQLModel):
+    id: UUID
+    kind: Literal["scope", "contract"]
+    status: Literal["open", "resolved"]
+    summary: str
+    evidence: list[str]
+    affected_tasks: list[DecisionTaskView]
+    reported_by: PublicMember
+    created_at: datetime
+    resolution: str | None
+    resolved_by: PublicMember | None
+    resolved_at: datetime | None
+
+
 class TaskDetailView(SQLModel):
     task: PlanItemView
     owner: PublicMember
     context: ContextPackageView
     claim: ClaimView | None
+    reports: list[TaskReportView]
+    decisions: list[CoordinationDecisionView]

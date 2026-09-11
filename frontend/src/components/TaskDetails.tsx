@@ -10,6 +10,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { Decision } from "@/components/DecisionQueue";
 import { api } from "@/lib/api";
 
 export type ClaimSummary = {
@@ -49,7 +58,27 @@ type ContextPackage = {
   dependencies: string[];
   upstream_evidence: string[];
   blockers: string[];
+  valid: boolean;
   repository_instructions: string[];
+};
+
+type TaskReport = {
+  id: string;
+  kind: "progress" | "blocker";
+  blocker_kind: "implementation" | "scope" | "contract" | null;
+  summary: string;
+  changed_files: string[];
+  contracts: string[];
+  evidence: string[];
+  created_at: string;
+  author: { id: string; name: string };
+  freshness: "recent" | "unknown";
+  overlaps: {
+    task_id: string;
+    key: string;
+    title: string;
+    reasons: string[];
+  }[];
 };
 
 type TaskDetail = {
@@ -65,6 +94,8 @@ type TaskDetail = {
   owner: { id: string; name: string; email: string; role: string };
   context: ContextPackage;
   claim: ClaimSummary | null;
+  reports: TaskReport[];
+  decisions: Decision[];
 };
 
 function DetailList({ title, items }: { title: string; items: string[] }) {
@@ -161,6 +192,11 @@ export function TaskDetails({
                   Unclaimed
                 </Badge>
               )}
+              {!detail.context.valid && (
+                <Badge variant="outline" className="status-pill status-unknown">
+                  Reassessment required
+                </Badge>
+              )}
               {detail.task.linear_url && (
                 <a
                   href={detail.task.linear_url}
@@ -214,6 +250,88 @@ export function TaskDetails({
                 items={detail.context.repository_instructions}
               />
             </div>
+            <Separator />
+            <section className="context-section task-reports">
+              <h3>Task reports</h3>
+              <div className="data-table">
+                <Table aria-label="Task reports">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Update</TableHead>
+                      <TableHead>Author</TableHead>
+                      <TableHead>State</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detail.reports.map((report) => (
+                      <TableRow key={report.id}>
+                        <TableCell className="report-summary">
+                          <strong>{report.summary}</strong>
+                          {report.overlaps.map((overlap) => (
+                            <span
+                              key={overlap.task_id}
+                              className="overlap-note"
+                            >
+                              Possible overlap with {overlap.key}:{" "}
+                              {overlap.reasons.join(", ")}
+                            </span>
+                          ))}
+                        </TableCell>
+                        <TableCell>
+                          <strong>{report.author.name}</strong>
+                          <time dateTime={report.created_at}>
+                            {new Date(report.created_at).toLocaleString()}
+                          </time>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={`status-pill ${
+                              report.kind === "blocker"
+                                ? "status-unknown"
+                                : "status-recent"
+                            }`}
+                          >
+                            {report.blocker_kind
+                              ? report.blocker_kind[0].toUpperCase() +
+                                report.blocker_kind.slice(1)
+                              : "Progress"}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {detail.reports.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={3} className="empty-table-cell">
+                          No task reports yet.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </section>
+            {detail.decisions.length > 0 && (
+              <section className="context-section task-decisions">
+                <h3>Coordination decisions</h3>
+                {detail.decisions.map((decision) => (
+                  <div key={decision.id} className="task-decision">
+                    <Badge
+                      variant="outline"
+                      className={`status-pill ${
+                        decision.status === "open"
+                          ? "status-unknown"
+                          : "status-joined"
+                      }`}
+                    >
+                      {decision.status}
+                    </Badge>
+                    <strong>{decision.summary}</strong>
+                    {decision.resolution && <p>{decision.resolution}</p>}
+                  </div>
+                ))}
+              </section>
+            )}
           </>
         ) : null}
       </DialogContent>

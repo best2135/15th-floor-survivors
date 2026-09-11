@@ -7,6 +7,10 @@ from sqlmodel import Session, col, select
 
 from backend.app.api.deps import CurrentAgent, CurrentMember, Db
 from backend.app.api.routes.agents import session_report
+from backend.app.api.routes.reports import (
+    decision_views_for_task,
+    report_views_for_task,
+)
 from backend.app.core.security import decrypt_provider_secret
 from backend.app.integrations.linear import LinearAPIError, issue_owner
 from backend.app.models import (
@@ -30,14 +34,16 @@ from backend.app.models import (
 router = APIRouter(tags=["claims"])
 
 
-def latest_context(db: Session, task_id: UUID) -> ContextRevision:
+def latest_context(
+    db: Session, task_id: UUID, *, valid_only: bool = True
+) -> ContextRevision:
+    statement = select(ContextRevision).where(
+        ContextRevision.plan_item_id == task_id
+    )
+    if valid_only:
+        statement = statement.where(col(ContextRevision.valid).is_(True))
     context = db.exec(
-        select(ContextRevision)
-        .where(
-            ContextRevision.plan_item_id == task_id,
-            col(ContextRevision.valid).is_(True),
-        )
-        .order_by(col(ContextRevision.revision).desc())
+        statement.order_by(col(ContextRevision.revision).desc())
     ).first()
     if context is None:
         raise HTTPException(409, "This task has no valid approved context.")
@@ -55,6 +61,7 @@ def context_view(context: ContextRevision) -> dict:
         "dependencies": context.dependencies,
         "upstream_evidence": context.upstream_evidence,
         "blockers": context.blockers,
+        "valid": context.valid,
         "repository_instructions": ["AGENTS.md"],
     }
 
@@ -312,7 +319,7 @@ def task_detail(task_id: UUID, member: CurrentMember, db: Db):
         or owner is None
     ):
         raise HTTPException(404, "Task not found.")
-    context = latest_context(db, task.id)
+    context = latest_context(db, task.id, valid_only=False)
     claim = db.exec(
         select(TaskClaim).where(
             TaskClaim.plan_item_id == task.id,
@@ -324,4 +331,6 @@ def task_detail(task_id: UUID, member: CurrentMember, db: Db):
         "owner": public_member(owner),
         "context": context_view(context),
         "claim": claim_view(db, claim) if claim else None,
+        "reports": report_views_for_task(db, task.id),
+        "decisions": decision_views_for_task(db, task.id),
     }

@@ -1,6 +1,6 @@
 # Connect an existing Codex client
 
-The server uses standalone FastMCP 3. This connector is for a member who has already joined the workspace. It exposes `check_connection`, `report_activity`, `submit_plan`, `claim_task`, and `acknowledge_context`. It does not create Codex chats or run a background work loop.
+The server uses standalone FastMCP 3. This connector is for a member who has already joined the workspace. It exposes connection, planning, claiming, context acknowledgment, task reporting, and decision retrieval tools. It does not create Codex chats or run a background work loop.
 
 ## Windows setup
 
@@ -20,6 +20,8 @@ The second command stores an absolute checkout directory after PowerShell expand
 Restart Codex to load the connector. In Codex CLI, check `/mcp` for `team-workspace`; then ask Codex to use `check_connection`. It should return your member name, workspace, and work-session identifier. Ask it to call `report_activity` with a short work update. Refresh the web team's Work sessions section and confirm your report appears. Repeat with the existing Codex desktop interface.
 
 The coordinator's Codex can use `submit_plan` to create a draft for human review. After a coordinator approves and synchronizes a plan, an assigned member's Codex uses `claim_task` with the task ID plus its branch and worktree references. The returned context package identifies its revision and points the agent to `AGENTS.md`. After reading that package, the repository instructions, and relevant local code, the same session calls `acknowledge_context` with the returned claim and context revision IDs.
+
+For acknowledged claims, use `report_task_progress` for concise progress and `report_task_blocker` for implementation, scope, or contract blockers. Changed-file and contract references produce overlap warnings without uploading file contents. Scope and contract blockers enter the coordinator's decision queue and keep affected context unavailable until reassessment. Use `get_claim_decisions` to retrieve open questions and durable resolutions.
 
 Codex configuration may be shared across its interfaces, but this must be verified on the team's actual Windows installations. A blocked launch, missing uv executable, locked credential store, or unavailable workspace is a setup failure, not a successful connection.
 
