@@ -19,8 +19,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
+import type { Member } from "@/lib/contracts";
 
-type Member = { id: string; name: string; email: string };
 type Collaborator = { id: string; login: string };
 type Repository = {
   id: string;

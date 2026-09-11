@@ -34,20 +34,7 @@ import {
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-
-export type Decision = {
-  id: string;
-  kind: "scope" | "contract";
-  status: "open" | "resolved";
-  summary: string;
-  evidence: string[];
-  affected_tasks: { id: string; key: string; title: string }[];
-  reported_by: { id: string; name: string };
-  created_at: string;
-  resolution: string | null;
-  resolved_by: { id: string; name: string } | null;
-  resolved_at: string | null;
-};
+import type { Decision } from "@/lib/contracts";
 
 export function DecisionQueue({
   coordinator,

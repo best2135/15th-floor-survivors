@@ -21,12 +21,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { GitHubSetup } from "@/components/GitHubSetup";
 import { api } from "@/lib/api";
-
-type Member = {
-  id: string;
-  name: string;
-  email: string;
-};
+import type { Member } from "@/lib/contracts";
 
 type LinearUser = Member;
 type LinearTeam = { id: string; name: string; members: LinearUser[] };
@@ -92,10 +87,12 @@ function suggestedMappings(
 export function PlanReview({
   members,
   coordinator,
+  refreshVersion,
   onTaskSelect,
 }: {
   members: Member[];
   coordinator: boolean;
+  refreshVersion: number;
   onTaskSelect: (taskId: string) => void;
 }) {
   const [connection, setConnection] = useState<LinearConnection | null>(null);
@@ -129,7 +126,7 @@ export function PlanReview({
     refresh()
       .catch((reason: Error) => setError(reason.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [refreshVersion]);
 
   function selectTeam(id: string) {
     const team = teams.find((candidate) => candidate.id === id);
