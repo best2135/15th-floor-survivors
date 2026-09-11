@@ -5,6 +5,19 @@ test("coordinator invites a member who joins and signs back in", async ({
   browser,
 }) => {
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign up" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Sign up" })).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("auth-sign-up-first-run.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(page).toHaveURL(/\/create-workspace$/);
+  await page.screenshot({
+    path: test.info().outputPath("create-workspace.png"),
+    fullPage: true,
+  });
   await page.getByLabel("Workspace name").fill("15th Floor");
   await page.getByLabel("Your name").fill("Drew");
   await page.getByLabel("Email").fill("drew@example.com");
@@ -48,7 +61,26 @@ test("coordinator invites a member who joins and signs back in", async ({
   const invite = await page.getByLabel("Invitation link").inputValue();
   const context = await browser.newContext();
   const member = await context.newPage();
-  await member.goto(invite);
+  await member.goto("/");
+  await member.screenshot({
+    path: test.info().outputPath("auth-sign-in.png"),
+    fullPage: true,
+  });
+  await member.getByRole("tab", { name: "Sign up" }).click();
+  await member.screenshot({
+    path: test.info().outputPath("auth-sign-up.png"),
+    fullPage: true,
+  });
+  await member.getByRole("button", { name: "Join workspace" }).click();
+  await member.screenshot({
+    path: test.info().outputPath("invitation-entry.png"),
+    fullPage: true,
+  });
+  await member.getByLabel("Invitation link").fill(invite);
+  await member.getByRole("button", { name: "Continue" }).click();
+  await expect(
+    member.getByRole("heading", { name: "Create your member account" }),
+  ).toBeVisible();
   await member.getByLabel("Your name").fill("Alice");
   await member
     .getByLabel("Password", { exact: true })
@@ -56,7 +88,7 @@ test("coordinator invites a member who joins and signs back in", async ({
   await member.route("**/api/workspace", (route) => route.abort(), {
     times: 1,
   });
-  await member.getByRole("button", { name: "Join workspace" }).click();
+  await member.getByRole("button", { name: "Create member account" }).click();
   await member.getByRole("button", { name: "Retry connection" }).click();
   await expect(
     member.getByRole("heading", { name: "Team overview" }),
@@ -72,6 +104,7 @@ test("coordinator invites a member who joins and signs back in", async ({
     member.getByText("Alice", { exact: true }).first(),
   ).toBeVisible();
   await member.getByRole("button", { name: "Sign out" }).click();
+  await expect(member.getByRole("tab", { name: "Sign up" })).toBeVisible();
   await member.getByLabel("Email").fill("alice@example.com");
   await member
     .getByLabel("Password", { exact: true })
