@@ -32,7 +32,8 @@ def test_review_handoff_rejects_superseded_session(monkeypatch):
 
 
 def test_review_handoff_merge_evidence_and_policy(monkeypatch):
-    from backend.app.api.routes import github, reviews
+    from backend.app import review_handoffs as reviews
+    from backend.app.api.routes import github
 
     human, alice, agents, claims = ready_claims(monkeypatch)
     members = human.get("/api/workspace").json()["members"]

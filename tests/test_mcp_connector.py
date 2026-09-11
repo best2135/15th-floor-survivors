@@ -20,7 +20,8 @@ from backend.app.main import app
 
 
 def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
-    from backend.app.api.routes import claims, github, plans, reviews
+    from backend.app import review_handoffs as reviews
+    from backend.app.api.routes import claims, github, plans
 
     human = TestClient(app, headers={"X-Requested-With": "workspace"})
     assert (
