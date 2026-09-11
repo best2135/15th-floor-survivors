@@ -39,6 +39,7 @@ def claim_for_agent(
         or claim.status != "active"
         or session is None
         or session.credential_id != credential.id
+        or session.superseded
     ):
         raise HTTPException(404, "Active claim not found.")
     return claim, session
@@ -201,8 +202,12 @@ def create_report(
     claim, session = claim_for_agent(db, claim_id, credential)
     db.connection().execute(
         text("SELECT pg_advisory_xact_lock(:key)"),
-        {"key": claim.id.int % (2**63 - 1)},
+        {"key": claim.plan_item_id.int % (2**63 - 1)},
     )
+    db.refresh(claim)
+    db.refresh(session)
+    if claim.status != "active" or session.superseded:
+        raise HTTPException(404, "Active claim not found.")
     existing = db.exec(
         select(TaskReport).where(
             TaskReport.claim_id == claim.id,

@@ -6,6 +6,7 @@ from backend.app.api.routes import (
     invitations,
     login,
     plans,
+    reassignments,
     reports,
     workspace,
 )
@@ -18,3 +19,4 @@ api_router.include_router(agents.router)
 api_router.include_router(plans.router)
 api_router.include_router(claims.router)
 api_router.include_router(reports.router)
+api_router.include_router(reassignments.router)

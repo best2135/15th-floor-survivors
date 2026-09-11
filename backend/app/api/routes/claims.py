@@ -7,6 +7,7 @@ from sqlmodel import Session, col, select
 
 from backend.app.api.deps import CurrentAgent, CurrentMember, Db
 from backend.app.api.routes.agents import session_report
+from backend.app.api.routes.reassignments import reassignment_for_task
 from backend.app.api.routes.reports import (
     decision_views_for_task,
     report_views_for_task,
@@ -24,6 +25,7 @@ from backend.app.models import (
     Member,
     PlanItem,
     PlanProposal,
+    ResumeView,
     TaskClaim,
     TaskDetailView,
     WorkSession,
@@ -195,6 +197,7 @@ def claim_task(
     if (
         session is None
         or session.credential_id != credential.id
+        or session.superseded
         or member is None
     ):
         raise HTTPException(404, "Work session not found for this connection.")
@@ -203,7 +206,11 @@ def claim_task(
         return return_existing_claim(db, existing, data, response)
     lock_claim(db, session_id, data.task_id)
     session = db.get(WorkSession, session_id)
-    if session is None or session.credential_id != credential.id:
+    if (
+        session is None
+        or session.credential_id != credential.id
+        or session.superseded
+    ):
         raise HTTPException(404, "Work session not found for this connection.")
     task, context, connection, mapping = claim_prerequisites(
         db, data.task_id, member
@@ -269,10 +276,15 @@ def acknowledge_context(
     if claim is None:
         raise HTTPException(404, "Active claim not found.")
     session = db.get(WorkSession, claim.work_session_id)
+    if session is not None:
+        lock_claim(db, session.id, claim.plan_item_id)
+        db.refresh(claim)
+        db.refresh(session)
     if (
         claim.status != "active"
         or session is None
         or session.credential_id != credential.id
+        or session.superseded
     ):
         raise HTTPException(404, "Active claim not found.")
     context = db.get(ContextRevision, data.context_revision_id)
@@ -289,6 +301,67 @@ def acknowledge_context(
     db.commit()
     db.refresh(claim)
     return claim_view(db, claim)
+
+
+@router.post(
+    "/api/agent/work-sessions/{session_id}/resume",
+    response_model=ResumeView,
+)
+def resume_work(
+    session_id: UUID,
+    credential: CurrentAgent,
+    db: Db,
+):
+    session = db.get(WorkSession, session_id)
+    if (
+        session is None
+        or session.credential_id != credential.id
+        or session.member_id != credential.member_id
+        or session.superseded
+    ):
+        raise HTTPException(404, "Work session not found for this connection.")
+    claims = db.exec(
+        select(TaskClaim).where(
+            TaskClaim.member_id == credential.member_id,
+            TaskClaim.status == "active",
+        )
+    ).all()
+    if not claims:
+        return {"claim": None, "decisions": []}
+    if len(claims) > 1:
+        raise HTTPException(
+            409, "Multiple active claims require coordination."
+        )
+    claim = claims[0]
+    lock_claim(db, session_id, claim.plan_item_id)
+    db.refresh(claim)
+    db.refresh(session)
+    if claim.status != "active":
+        return {"claim": None, "decisions": []}
+    old_session = db.exec(
+        select(WorkSession)
+        .where(WorkSession.id == claim.work_session_id)
+        .with_for_update()
+    ).first()
+    if old_session is None:
+        raise HTTPException(409, "Claim records are incomplete.")
+    if claim.work_session_id != session.id:
+        old_credential = db.get(AgentCredential, old_session.credential_id)
+        if old_credential is None or not old_credential.revoked:
+            raise HTTPException(409, "Reconnect the agent credential first.")
+        session.summary = old_session.summary
+        session.last_reported_at = old_session.last_reported_at
+        old_session.superseded = True
+        claim.work_session_id = session.id
+        db.add(old_session)
+        db.add(session)
+        db.add(claim)
+        db.commit()
+        db.refresh(claim)
+    return {
+        "claim": claim_view(db, claim),
+        "decisions": decision_views_for_task(db, claim.plan_item_id),
+    }
 
 
 @router.get("/api/claims", response_model=list[ClaimView])
@@ -333,4 +406,5 @@ def task_detail(task_id: UUID, member: CurrentMember, db: Db):
         "claim": claim_view(db, claim) if claim else None,
         "reports": report_views_for_task(db, task.id),
         "decisions": decision_views_for_task(db, task.id),
+        "reassignment": reassignment_for_task(db, task.id),
     }

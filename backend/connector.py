@@ -93,10 +93,15 @@ def build_mcp(server: str, token: str) -> FastMCP:
         session = await request(
             "/api/agent/work-sessions", {"id": session_id, "label": "Codex"}
         )
+        resumed = await request(
+            f"/api/agent/work-sessions/{session_id}/resume", {}
+        )
         return {
             "member": identity["member"],
             "workspace": identity["workspace"],
             "session": session,
+            "claim": resumed["claim"],
+            "decisions": resumed["decisions"],
         }
 
     @mcp.tool()
@@ -229,12 +234,20 @@ def login(server: str) -> None:
         response = client.post(
             "/api/login", json={"email": email, "password": password}
         )
-        if not response.is_success:
+        if response.status_code == 429:
             raise ValueError(
-                "Sign-in failed. Check credentials or wait before retrying."
+                "Too many sign-in attempts. Wait before retrying."
             )
+        if response.status_code == 401:
+            raise ValueError(
+                "Sign-in failed. Check your workspace email and password."
+            )
+        if not response.is_success:
+            raise ValueError("Workspace rejected the sign-in request.")
         try:
             issued = client.post("/api/agent-credentials")
+            if issued.status_code == 401:
+                raise ValueError("Sign-in expired before agent authorization.")
             if not issued.is_success:
                 raise ValueError("Could not authorize this agent connection.")
             try:
@@ -274,10 +287,16 @@ def main() -> None:
             build_mcp(args.server, token).run(
                 transport="stdio", show_banner=False, log_level="WARNING"
             )
-    except (ValueError, KeyringError, httpx.HTTPError):
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(1) from None
+    except KeyringError:
+        print("The OS credential store is unavailable.", file=sys.stderr)
+        raise SystemExit(1) from None
+    except httpx.HTTPError:
         print(
-            "Connection failed. Check sign-in and the OS credential store. "
-            "Use the connector setup guide to reconnect.",
+            "The workspace is unavailable. Check the server address "
+            "and network.",
             file=sys.stderr,
         )
         raise SystemExit(1) from None

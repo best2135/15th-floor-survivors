@@ -115,6 +115,7 @@ export default function App() {
   const [inviteLink, setInviteLink] = useState("");
   const [copied, setCopied] = useState(false);
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
+  const [activityVersion, setActivityVersion] = useState(0);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [page, setPage] = useState<"team" | "plans" | "decisions">("team");
   const [activeView, setActiveView] = useState<"members" | "activity">(
@@ -162,6 +163,7 @@ export default function App() {
     setWorkspace(current);
     setInvitations(nextInvitations);
     setClaims(nextClaims);
+    setActivityVersion((current) => current + 1);
   }
 
   useEffect(() => {
@@ -686,6 +688,7 @@ export default function App() {
                 </TabsContent>
                 <TabsContent value="activity">
                   <AgentConnections
+                    key={activityVersion}
                     members={workspace.members}
                     claims={claims}
                     onTaskSelect={setSelectedTaskId}
@@ -702,8 +705,10 @@ export default function App() {
             </>
           ) : page === "plans" ? (
             <PlanReview
+              key={activityVersion}
               members={workspace.members}
               coordinator={Boolean(coordinator)}
+              onTaskSelect={setSelectedTaskId}
             />
           ) : (
             <DecisionQueue
@@ -828,6 +833,9 @@ export default function App() {
       </Dialog>
       <TaskDetails
         taskId={selectedTaskId}
+        members={workspace.members}
+        coordinator={Boolean(coordinator)}
+        onChanged={refresh}
         onClose={() => setSelectedTaskId(null)}
       />
     </div>

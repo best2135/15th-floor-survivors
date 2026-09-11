@@ -80,6 +80,7 @@ def session_report(session: WorkSession, credential: AgentCredential) -> dict:
         session.last_reported_at > now() - timedelta(minutes=5)
         and not credential.revoked
         and credential.expires_at > now()
+        and not session.superseded
     )
     return {
         "id": str(session.id),
@@ -97,9 +98,13 @@ def start_session(data: SessionInput, credential: CurrentAgent, db: Db):
         text("SELECT pg_advisory_xact_lock(:key)"),
         {"key": data.id.int % (2**63 - 1)},
     )
-    session = db.get(WorkSession, data.id)
+    session = db.exec(
+        select(WorkSession).where(WorkSession.id == data.id).with_for_update()
+    ).first()
     if session and session.credential_id != credential.id:
         raise HTTPException(403, "This session belongs to another connection.")
+    if session and session.superseded:
+        raise HTTPException(409, "This work session has been superseded.")
     if session is None:
         session = WorkSession(
             id=data.id,
@@ -119,9 +124,15 @@ def start_session(data: SessionInput, credential: CurrentAgent, db: Db):
 def report_activity(
     session_id: UUID, data: ActivityInput, credential: CurrentAgent, db: Db
 ):
-    session = db.get(WorkSession, session_id)
+    session = db.exec(
+        select(WorkSession)
+        .where(WorkSession.id == session_id)
+        .with_for_update()
+    ).first()
     if session is None or session.credential_id != credential.id:
         raise HTTPException(404, "Work session not found for this connection.")
+    if session.superseded:
+        raise HTTPException(409, "This work session has been superseded.")
     session.summary = data.summary.strip()
     session.last_reported_at = now()
     db.add(session)

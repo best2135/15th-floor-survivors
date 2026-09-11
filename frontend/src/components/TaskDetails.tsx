@@ -2,6 +2,7 @@ import { ExternalLink, FolderGit2, GitBranch, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +12,13 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -18,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import type { Decision } from "@/components/DecisionQueue";
 import { api } from "@/lib/api";
 
@@ -96,6 +105,22 @@ type TaskDetail = {
   claim: ClaimSummary | null;
   reports: TaskReport[];
   decisions: Decision[];
+  reassignment: Reassignment | null;
+};
+
+type Member = { id: string; name: string };
+type Reassignment = {
+  id: string;
+  task_id: string;
+  request_key: string;
+  previous_owner: Member;
+  new_owner: Member;
+  unfinished_work: string;
+  state: "pending" | "synced" | "failed" | "uncertain";
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  completed_at: string | null;
 };
 
 function DetailList({ title, items }: { title: string; items: string[] }) {
@@ -117,24 +142,75 @@ function DetailList({ title, items }: { title: string; items: string[] }) {
 
 export function TaskDetails({
   taskId,
+  members,
+  coordinator,
+  onChanged,
   onClose,
 }: {
   taskId: string | null;
+  members: Member[];
+  coordinator: boolean;
+  onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState("");
+  const [reassigning, setReassigning] = useState(false);
+  const [newOwnerId, setNewOwnerId] = useState("");
+  const [unfinishedWork, setUnfinishedWork] = useState("");
+  const [requestKey, setRequestKey] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!taskId) {
       setDetail(null);
       setError("");
+      setReassigning(false);
       return;
     }
     api<TaskDetail>(`/tasks/${taskId}`)
       .then(setDetail)
       .catch((reason: Error) => setError(reason.message));
   }, [taskId]);
+
+  async function reload() {
+    if (taskId) setDetail(await api<TaskDetail>(`/tasks/${taskId}`));
+  }
+
+  async function submitReassignment() {
+    if (!taskId || !newOwnerId || !unfinishedWork.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/tasks/${taskId}/reassign`, "POST", {
+        request_key: requestKey,
+        new_owner_member_id: newOwnerId,
+        unfinished_work: unfinishedWork,
+      });
+      setReassigning(false);
+      await reload();
+      await onChanged();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function retryReassignment() {
+    if (!detail?.reassignment) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/reassignments/${detail.reassignment.id}/retry`, "POST");
+      await reload();
+      await onChanged();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <Dialog open={Boolean(taskId)} onOpenChange={(open) => !open && onClose()}>
@@ -207,6 +283,26 @@ export function TaskDetails({
                   <ExternalLink size={13} />
                 </a>
               )}
+              {coordinator &&
+                members.some((member) => member.id !== detail.owner.id) && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const nextOwner = members.find(
+                        (member) => member.id !== detail.owner.id,
+                      );
+                      setNewOwnerId(nextOwner?.id || "");
+                      setUnfinishedWork("");
+                      setRequestKey(
+                        `reassign-${crypto.randomUUID().slice(0, 8)}`,
+                      );
+                      setReassigning(true);
+                    }}
+                  >
+                    Reassign
+                  </Button>
+                )}
             </div>
             <Separator />
             <section className="context-section approved-spec">
@@ -228,6 +324,89 @@ export function TaskDetails({
                     detail.claim.activity.last_reported_at,
                   ).toLocaleString()}
                 </p>
+              </section>
+            )}
+            {detail.reassignment && (
+              <section className="reassignment-status">
+                <div>
+                  <h3>Ownership reassignment</h3>
+                  <Badge
+                    variant="outline"
+                    className={`status-pill ${
+                      detail.reassignment.state === "synced"
+                        ? "status-joined"
+                        : "status-unknown"
+                    }`}
+                  >
+                    {detail.reassignment.state}
+                  </Badge>
+                </div>
+                <strong>
+                  {detail.reassignment.previous_owner.name} →{" "}
+                  {detail.reassignment.new_owner.name}
+                </strong>
+                <p>{detail.reassignment.unfinished_work}</p>
+                {detail.reassignment.last_error && (
+                  <p className="error">{detail.reassignment.last_error}</p>
+                )}
+                {coordinator && detail.reassignment.state !== "synced" && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={retryReassignment}
+                  >
+                    {busy && <Loader2 className="spin" />} Retry synchronization
+                  </Button>
+                )}
+              </section>
+            )}
+            {reassigning && (
+              <section className="reassignment-form">
+                <h3>Reassign unfinished work</h3>
+                <label>
+                  New owner
+                  <Select value={newOwnerId} onValueChange={setNewOwnerId}>
+                    <SelectTrigger aria-label="New owner">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {members
+                        .filter((member) => member.id !== detail.owner.id)
+                        .map((member) => (
+                          <SelectItem key={member.id} value={member.id}>
+                            {member.name}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </label>
+                <label>
+                  Unfinished work handling
+                  <Textarea
+                    value={unfinishedWork}
+                    onChange={(event) => setUnfinishedWork(event.target.value)}
+                    minLength={1}
+                    maxLength={1000}
+                    autoFocus
+                  />
+                </label>
+                <div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setReassigning(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={busy || !newOwnerId || !unfinishedWork.trim()}
+                    onClick={submitReassignment}
+                  >
+                    {busy && <Loader2 className="spin" />} Confirm reassignment
+                  </Button>
+                </div>
               </section>
             )}
             <div className="context-grid">

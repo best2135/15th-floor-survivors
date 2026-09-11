@@ -9,11 +9,13 @@ import time
 from uuid import uuid4
 
 import httpx
+import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from backend import connector
 from backend.app.main import app
 
 
@@ -157,6 +159,8 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         checked_data
                         and checked_data["member"]["name"] == "Drew"
                     )
+                    assert checked_data["claim"] is None
+                    assert checked_data["decisions"] == []
                     result = await client.call_tool(
                         "report_activity",
                         {"summary": "Reading the approved task."},
@@ -314,6 +318,15 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         decisions.structuredContent["decisions"][0]["status"]
                         == "resolved"
                     )
+                    resumed = await client.call_tool("check_connection", {})
+                    assert (
+                        resumed.structuredContent["claim"]["id"]
+                        == (claimed.structuredContent["id"])
+                    )
+                    assert (
+                        resumed.structuredContent["decisions"][0]["status"]
+                        == "resolved"
+                    )
                     denied_report = await client.call_tool(
                         "report_task_progress",
                         {
@@ -376,3 +389,32 @@ def test_connector_cli_requires_secure_server_and_interactive_login():
     )
     assert result.returncode == 1
     assert not result.stdout
+
+
+def test_connector_cli_distinguishes_auth_and_network_failures(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["connector", "login", "--server", "http://localhost:5173"],
+    )
+    monkeypatch.setattr(
+        connector,
+        "login",
+        lambda server: (_ for _ in ()).throw(ValueError("Sign-in failed.")),
+    )
+    with pytest.raises(SystemExit):
+        connector.main()
+    assert "Sign-in failed." in capsys.readouterr().err
+
+    monkeypatch.setattr(
+        connector,
+        "login",
+        lambda server: (_ for _ in ()).throw(
+            httpx.ConnectError("network unavailable")
+        ),
+    )
+    with pytest.raises(SystemExit):
+        connector.main()
+    assert "workspace is unavailable" in capsys.readouterr().err

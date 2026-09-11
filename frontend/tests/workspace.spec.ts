@@ -476,6 +476,7 @@ test("team tables open claimed task context", async ({ page }) => {
             resolved_at: null,
           },
         ],
+        reassignment: null,
       },
     }),
   );
@@ -591,6 +592,240 @@ test("coordinator resolves a shared decision", async ({ page }) => {
   ).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath("decision-queue.png"),
+    fullPage: true,
+  });
+});
+
+test("coordinator reassigns unfinished work after an uncertain sync", async ({
+  page,
+  browser,
+}) => {
+  const setup = await page.request.post("/api/setup", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      setup_key: "browser-test-setup-key-with-32-characters",
+      workspace_name: "15th Floor",
+      name: "Drew",
+      email: "drew@example.com",
+      password: "correct horse battery staple",
+    },
+  });
+  if (setup.status() === 409) {
+    await page.request.post("/api/login", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        email: "drew@example.com",
+        password: "correct horse battery staple",
+      },
+    });
+  }
+  let workspace = await page.request.get("/api/workspace");
+  let members = (await workspace.json()).members;
+  if (!members.some((member: { name: string }) => member.name === "Alice")) {
+    const invitation = await page.request.post("/api/invitations", {
+      headers: { "X-Requested-With": "workspace" },
+      data: { email: "alice@example.com" },
+    });
+    const memberContext = await browser.newContext();
+    const memberPage = await memberContext.newPage();
+    await memberPage.request.post("/api/join", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        token: (await invitation.json()).token,
+        name: "Alice",
+        password: "secure member password",
+      },
+    });
+    await memberContext.close();
+    workspace = await page.request.get("/api/workspace");
+    members = (await workspace.json()).members;
+  }
+  const drew = members.find(
+    (member: { name: string }) => member.name === "Drew",
+  )!;
+  const alice = members.find(
+    (member: { name: string }) => member.name === "Alice",
+  )!;
+  const taskId = "b859a25e-89a4-42eb-bb76-3aa96e6ec7dd";
+  const task = {
+    id: taskId,
+    key: "reassign-task",
+    position: 0,
+    title: "Move unfinished coordination work",
+    description: "Transfer ownership without losing context.",
+    acceptance_criteria: ["The old claim becomes invalid."],
+    suggested_owner_member_id: drew.id,
+    owner_rationale: "Owns the original implementation.",
+    context: "Preserve the unfinished branch reference.",
+    contracts: [],
+    dependencies: [],
+    linear_issue_id: "linear-issue-9",
+    linear_identifier: "PRO-9",
+    linear_url: "https://linear.app/product/issue/PRO-9",
+  };
+  let context = {
+    id: "ee80ac61-7789-4a62-bca5-f98c84f80a34",
+    revision: 1,
+    approved_spec: {
+      title: "Safe reassignment",
+      task_description: task.description,
+    },
+    acceptance_criteria: task.acceptance_criteria,
+    context: task.context,
+    contracts: [],
+    dependencies: [],
+    upstream_evidence: [] as string[],
+    blockers: [] as string[],
+    valid: true,
+    repository_instructions: ["AGENTS.md"],
+  };
+  const claim = {
+    id: "4b410833-8954-457b-9068-2b10e6ffd6db",
+    status: "active",
+    member_id: drew.id,
+    work_session_id: "e1bb73f9-3022-45ac-a722-d11984424eea",
+    branch: "feat/original-work",
+    worktree: "original-work",
+    claimed_at: "2026-09-11T10:00:00Z",
+    acknowledged_context_revision: 1,
+    activity: {
+      id: "e1bb73f9-3022-45ac-a722-d11984424eea",
+      member_id: drew.id,
+      label: "Codex",
+      summary: "Work stopped before reassignment.",
+      last_reported_at: "2026-09-11T10:05:00Z",
+      freshness: "unknown",
+    },
+    task: {
+      id: taskId,
+      key: task.key,
+      title: task.title,
+      owner_member_id: drew.id,
+      linear_identifier: "PRO-9",
+    },
+    context,
+  };
+  let activeClaim: typeof claim | null = claim;
+  let owner = drew;
+  let reassignment: null | {
+    id: string;
+    task_id: string;
+    request_key: string;
+    previous_owner: typeof drew;
+    new_owner: typeof alice;
+    unfinished_work: string;
+    state: "uncertain" | "synced";
+    attempts: number;
+    last_error: string | null;
+    created_at: string;
+    completed_at: string | null;
+  } = null;
+  await page.route("**/api/claims", (route) =>
+    route.fulfill({ json: activeClaim ? [activeClaim] : [] }),
+  );
+  await page.route("**/api/plans", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "c2c3d627-f10c-43a0-93c6-8d1f7f2fe579",
+          title: "Safe reassignment",
+          status: "approved",
+          revision: 1,
+          approved_revision: 1,
+          sync_state: "synced",
+          sync_error: null,
+          tasks: [task],
+        },
+      ],
+    }),
+  );
+  await page.route(`**/api/tasks/${taskId}`, (route) =>
+    route.fulfill({
+      json: {
+        task,
+        owner,
+        context,
+        claim: activeClaim,
+        reports: [],
+        decisions: [],
+        reassignment,
+      },
+    }),
+  );
+  await page.route(`**/api/tasks/${taskId}/reassign`, async (route) => {
+    const body = route.request().postDataJSON();
+    activeClaim = null;
+    context = {
+      ...context,
+      valid: false,
+      blockers: [`Reassignment pending: ${body.unfinished_work}`],
+    };
+    reassignment = {
+      id: "12ccdb8a-6395-4c94-bdad-93d0c41d3f94",
+      task_id: taskId,
+      request_key: body.request_key,
+      previous_owner: drew,
+      new_owner: alice,
+      unfinished_work: body.unfinished_work,
+      state: "uncertain",
+      attempts: 1,
+      last_error: "Linear did not confirm reassignment. Retry synchronization.",
+      created_at: "2026-09-11T10:10:00Z",
+      completed_at: null,
+    };
+    await route.fulfill({ status: 201, json: reassignment });
+  });
+  await page.route("**/api/reassignments/**/retry", async (route) => {
+    owner = alice;
+    context = {
+      ...context,
+      id: "76df16c3-4686-43ae-b4c5-ddd84e440c96",
+      revision: 2,
+      valid: true,
+      blockers: [],
+      upstream_evidence: [
+        "Unfinished work: Keep the original branch for reference.",
+      ],
+    };
+    reassignment = {
+      ...reassignment!,
+      state: "synced",
+      attempts: 2,
+      last_error: null,
+      completed_at: "2026-09-11T10:12:00Z",
+    };
+    await route.fulfill({ json: reassignment });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: `PRO-9 ${task.title}` }).click();
+  await page.getByRole("button", { name: "Reassign" }).click();
+  await page
+    .getByLabel("Unfinished work handling")
+    .fill("Keep the original branch for reference.");
+  await page.getByRole("button", { name: "Confirm reassignment" }).click();
+  await expect(
+    page.getByRole("dialog").getByText("uncertain", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Linear did not confirm reassignment. Retry synchronization.",
+    ),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Plan review" }).click();
+  await page.getByRole("button", { name: "Details" }).click();
+  await expect(
+    page.getByRole("dialog").getByText("uncertain", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Retry synchronization" }).click();
+  await expect(
+    page.getByRole("dialog").getByText("synced", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Owned by Alice · Context revision 2/),
+  ).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("reassignment.png"),
     fullPage: true,
   });
 });
