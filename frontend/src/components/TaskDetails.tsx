@@ -1,0 +1,222 @@
+import { ExternalLink, FolderGit2, GitBranch, Loader2 } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Separator } from "@/components/ui/separator";
+import { api } from "@/lib/api";
+
+export type ClaimSummary = {
+  id: string;
+  status: "active" | "released" | "invalidated";
+  member_id: string;
+  work_session_id: string;
+  branch: string;
+  worktree: string;
+  claimed_at: string;
+  acknowledged_context_revision: number | null;
+  activity: {
+    id: string;
+    member_id: string;
+    label: string;
+    summary: string;
+    last_reported_at: string;
+    freshness: "recent" | "unknown";
+  };
+  task: {
+    id: string;
+    key: string;
+    title: string;
+    owner_member_id: string;
+    linear_identifier: string;
+  };
+  context: ContextPackage;
+};
+
+type ContextPackage = {
+  id: string;
+  revision: number;
+  approved_spec: { title: string; task_description: string };
+  acceptance_criteria: string[];
+  context: string;
+  contracts: string[];
+  dependencies: string[];
+  upstream_evidence: string[];
+  blockers: string[];
+  repository_instructions: string[];
+};
+
+type TaskDetail = {
+  task: {
+    id: string;
+    key: string;
+    title: string;
+    description: string;
+    acceptance_criteria: string[];
+    linear_identifier: string | null;
+    linear_url: string | null;
+  };
+  owner: { id: string; name: string; email: string; role: string };
+  context: ContextPackage;
+  claim: ClaimSummary | null;
+};
+
+function DetailList({ title, items }: { title: string; items: string[] }) {
+  return (
+    <section className="context-section">
+      <h3>{title}</h3>
+      {items.length ? (
+        <ul>
+          {items.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">None</p>
+      )}
+    </section>
+  );
+}
+
+export function TaskDetails({
+  taskId,
+  onClose,
+}: {
+  taskId: string | null;
+  onClose: () => void;
+}) {
+  const [detail, setDetail] = useState<TaskDetail | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!taskId) {
+      setDetail(null);
+      setError("");
+      return;
+    }
+    api<TaskDetail>(`/tasks/${taskId}`)
+      .then(setDetail)
+      .catch((reason: Error) => setError(reason.message));
+  }, [taskId]);
+
+  return (
+    <Dialog open={Boolean(taskId)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="task-dialog">
+        {!detail && !error ? (
+          <div className="status" role="status">
+            <Loader2 className="spin" /> Loading task context…
+          </div>
+        ) : error ? (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        ) : detail ? (
+          <>
+            <DialogHeader>
+              <div className="task-dialog-title">
+                <Badge variant="outline">{detail.task.key}</Badge>
+                <DialogTitle>{detail.task.title}</DialogTitle>
+              </div>
+              <DialogDescription>
+                Owned by {detail.owner.name} · Context revision{" "}
+                {detail.context.revision}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="task-detail-meta">
+              {detail.claim ? (
+                <>
+                  <Badge
+                    variant="outline"
+                    className="status-pill status-recent"
+                  >
+                    Claimed
+                  </Badge>
+                  <span>
+                    <GitBranch size={14} /> {detail.claim.branch}
+                  </span>
+                  <span>
+                    <FolderGit2 size={14} /> {detail.claim.worktree}
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className={`status-pill ${
+                      detail.claim.acknowledged_context_revision
+                        ? "status-joined"
+                        : "status-unknown"
+                    }`}
+                  >
+                    {detail.claim.acknowledged_context_revision
+                      ? `Acknowledged r${detail.claim.acknowledged_context_revision}`
+                      : "Awaiting acknowledgment"}
+                  </Badge>
+                </>
+              ) : (
+                <Badge variant="outline" className="status-pill status-idle">
+                  Unclaimed
+                </Badge>
+              )}
+              {detail.task.linear_url && (
+                <a
+                  href={detail.task.linear_url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {detail.task.linear_identifier}
+                  <ExternalLink size={13} />
+                </a>
+              )}
+            </div>
+            <Separator />
+            <section className="context-section approved-spec">
+              <h3>Approved spec</h3>
+              <strong>{detail.context.approved_spec.title}</strong>
+              <p>{detail.context.approved_spec.task_description}</p>
+            </section>
+            <section className="context-section approved-spec">
+              <h3>Task context</h3>
+              <p>{detail.context.context || "None"}</p>
+            </section>
+            {detail.claim && (
+              <section className="context-section approved-spec">
+                <h3>Last reported activity</h3>
+                <strong>{detail.claim.activity.summary}</strong>
+                <p>
+                  {detail.claim.activity.label} ·{" "}
+                  {new Date(
+                    detail.claim.activity.last_reported_at,
+                  ).toLocaleString()}
+                </p>
+              </section>
+            )}
+            <div className="context-grid">
+              <DetailList
+                title="Acceptance criteria"
+                items={detail.context.acceptance_criteria}
+              />
+              <DetailList title="Contracts" items={detail.context.contracts} />
+              <DetailList
+                title="Dependencies"
+                items={detail.context.dependencies}
+              />
+              <DetailList
+                title="Upstream evidence"
+                items={detail.context.upstream_evidence}
+              />
+              <DetailList title="Blockers" items={detail.context.blockers} />
+              <DetailList
+                title="Repository instructions"
+                items={detail.context.repository_instructions}
+              />
+            </div>
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}

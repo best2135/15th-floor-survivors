@@ -54,6 +54,7 @@ import { api } from "@/lib/api";
 import { LoginForm } from "@/components/login-form";
 import AgentConnections, { ConnectCodex } from "@/components/AgentConnections";
 import { PlanReview } from "@/components/PlanReview";
+import { TaskDetails, type ClaimSummary } from "@/components/TaskDetails";
 
 type Member = {
   id: string;
@@ -111,6 +112,8 @@ export default function App() {
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [inviteLink, setInviteLink] = useState("");
   const [copied, setCopied] = useState(false);
+  const [claims, setClaims] = useState<ClaimSummary[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [page, setPage] = useState<"team" | "plans">("team");
   const [activeView, setActiveView] = useState<"members" | "activity">(
     "members",
@@ -148,12 +151,15 @@ export default function App() {
 
   async function refresh() {
     const current = await api<Workspace>("/workspace");
-    setWorkspace(current);
-    setInvitations(
+    const [nextInvitations, nextClaims] = await Promise.all([
       current.current_member.role === "coordinator"
-        ? await api<Invitation[]>("/invitations")
-        : [],
-    );
+        ? api<Invitation[]>("/invitations")
+        : Promise.resolve([]),
+      api<ClaimSummary[]>("/claims"),
+    ]);
+    setWorkspace(current);
+    setInvitations(nextInvitations);
+    setClaims(nextClaims);
   }
 
   useEffect(() => {
@@ -391,6 +397,9 @@ export default function App() {
         member.name.toLowerCase().includes(normalizedMemberQuery) ||
         member.email.toLowerCase().includes(normalizedMemberQuery)),
   );
+  const activeClaimByMember = new Map(
+    claims.map((claim) => [claim.member_id, claim]),
+  );
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -571,54 +580,76 @@ export default function App() {
                           <TableRow>
                             <TableHead>Member</TableHead>
                             <TableHead>Role</TableHead>
+                            <TableHead>Current work</TableHead>
                             <TableHead>Status</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {filteredMembers.map((member) => (
-                            <TableRow key={member.id}>
-                              <TableCell>
-                                <div className="member-person">
-                                  <MemberAvatar name={member.name} />
-                                  <div>
-                                    <strong>
-                                      {member.name}
-                                      {member.id ===
-                                        workspace.current_member.id && (
-                                        <span className="you">You</span>
-                                      )}
-                                    </strong>
-                                    <span>{member.email}</span>
+                          {filteredMembers.map((member) => {
+                            const claim = activeClaimByMember.get(member.id);
+                            return (
+                              <TableRow key={member.id}>
+                                <TableCell>
+                                  <div className="member-person">
+                                    <MemberAvatar name={member.name} />
+                                    <div>
+                                      <strong>
+                                        {member.name}
+                                        {member.id ===
+                                          workspace.current_member.id && (
+                                          <span className="you">You</span>
+                                        )}
+                                      </strong>
+                                      <span>{member.email}</span>
+                                    </div>
                                   </div>
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                <Badge
-                                  variant="outline"
-                                  className={`role-pill role-${member.role}`}
-                                >
-                                  {member.role === "coordinator" && (
-                                    <ShieldCheck size={11} />
+                                </TableCell>
+                                <TableCell>
+                                  <Badge
+                                    variant="outline"
+                                    className={`role-pill role-${member.role}`}
+                                  >
+                                    {member.role === "coordinator" && (
+                                      <ShieldCheck size={11} />
+                                    )}
+                                    {member.role === "coordinator"
+                                      ? "Coordinator"
+                                      : "Member"}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell>
+                                  {claim ? (
+                                    <Button
+                                      variant="ghost"
+                                      className="task-link"
+                                      onClick={() =>
+                                        setSelectedTaskId(claim.task.id)
+                                      }
+                                    >
+                                      <span>
+                                        {claim.task.linear_identifier}
+                                      </span>
+                                      {claim.task.title}
+                                    </Button>
+                                  ) : (
+                                    <span className="muted">Unclaimed</span>
                                   )}
-                                  {member.role === "coordinator"
-                                    ? "Coordinator"
-                                    : "Member"}
-                                </Badge>
-                              </TableCell>
-                              <TableCell>
-                                <Badge
-                                  variant="outline"
-                                  className="status-pill status-joined"
-                                >
-                                  Joined
-                                </Badge>
-                              </TableCell>
-                            </TableRow>
-                          ))}
+                                </TableCell>
+                                <TableCell>
+                                  <Badge
+                                    variant="outline"
+                                    className="status-pill status-joined"
+                                  >
+                                    Joined
+                                  </Badge>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
                           {filteredMembers.length === 0 && (
                             <TableRow>
                               <TableCell
-                                colSpan={3}
+                                colSpan={4}
                                 className="empty-table-cell"
                               >
                                 No members match your search and filter.
@@ -634,7 +665,11 @@ export default function App() {
                   </section>
                 </TabsContent>
                 <TabsContent value="activity">
-                  <AgentConnections members={workspace.members} />
+                  <AgentConnections
+                    members={workspace.members}
+                    claims={claims}
+                    onTaskSelect={setSelectedTaskId}
+                  />
                 </TabsContent>
               </Tabs>
               <div className="workspace-footer">
@@ -766,6 +801,10 @@ export default function App() {
           {errorNotice}
         </DialogContent>
       </Dialog>
+      <TaskDetails
+        taskId={selectedTaskId}
+        onClose={() => setSelectedTaskId(null)}
+      />
     </div>
   );
 }

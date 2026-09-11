@@ -4,9 +4,12 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
+from uuid import uuid4
 
 import httpx
+import uvicorn
 from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -14,7 +17,9 @@ from mcp.client.stdio import stdio_client
 from backend.app.main import app
 
 
-def test_mcp_initialize_tools_and_activity_round_trip():
+def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
+    from backend.app.api.routes import claims, plans
+
     human = TestClient(app, headers={"X-Requested-With": "workspace"})
     assert (
         human.post(
@@ -29,27 +34,70 @@ def test_mcp_initialize_tools_and_activity_round_trip():
         ).status_code
         == 201
     )
+    member = human.get("/api/workspace").json()["current_member"]
+    monkeypatch.setattr(
+        plans,
+        "inspect_workspace",
+        lambda api_key: {
+            "teams": [
+                {
+                    "id": "linear-team-1",
+                    "name": "Product",
+                    "members": [
+                        {
+                            "id": "linear-drew",
+                            "name": "Drew",
+                            "email": "drew@example.com",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert (
+        human.post(
+            "/api/linear/connection",
+            json={
+                "api_key": "lin_api_test_key_with_enough_characters",
+                "team_id": "linear-team-1",
+                "mappings": [
+                    {
+                        "member_id": member["id"],
+                        "linear_user_id": "linear-drew",
+                    }
+                ],
+            },
+        ).status_code
+        == 200
+    )
+    monkeypatch.setattr(
+        plans,
+        "create_issue",
+        lambda *args: {
+            "id": "linear-issue-1",
+            "identifier": "PRO-1",
+            "url": "https://linear.app/product/issue/PRO-1",
+        },
+    )
+    monkeypatch.setattr(
+        claims,
+        "issue_owner",
+        lambda *args: {
+            "team_id": "linear-team-1",
+            "assignee_id": "linear-drew",
+        },
+    )
     token = human.post("/api/agent-credentials").json()["token"]
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     server = f"http://127.0.0.1:{port}"
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "backend.app.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--log-level",
-            "warning",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
+    service = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     )
+    service.install_signal_handlers = lambda: None
+    thread = threading.Thread(target=service.run, daemon=True)
+    thread.start()
     try:
         for _ in range(100):
             try:
@@ -84,6 +132,8 @@ def test_mcp_initialize_tools_and_activity_round_trip():
                     tools = await client.list_tools()
                     assert {tool.name for tool in tools.tools} == {
                         "check_connection",
+                        "claim_task",
+                        "acknowledge_context",
                         "report_activity",
                         "submit_plan",
                     }
@@ -146,6 +196,60 @@ def test_mcp_initialize_tools_and_activity_round_trip():
                     assert not draft.isError
                     assert draft.structuredContent
                     assert draft.structuredContent["status"] == "draft"
+                    approved = human.post(
+                        f"/api/plans/{draft.structuredContent['id']}/approve"
+                    )
+                    assert approved.status_code == 200, approved.text
+                    task = approved.json()["tasks"][0]
+                    claimed = await client.call_tool(
+                        "claim_task",
+                        {
+                            "task_id": task["id"],
+                            "branch": "feat/mcp-claim",
+                            "worktree": "mcp-claim",
+                        },
+                    )
+                    assert not claimed.isError
+                    assert claimed.structuredContent
+                    assert (
+                        claimed.structuredContent["context"]["revision"] == 1
+                    )
+                    repeated = await client.call_tool(
+                        "claim_task",
+                        {
+                            "task_id": task["id"],
+                            "branch": "feat/mcp-claim",
+                            "worktree": "mcp-claim",
+                        },
+                    )
+                    assert (
+                        repeated.structuredContent["id"]
+                        == (claimed.structuredContent["id"])
+                    )
+                    stale = await client.call_tool(
+                        "acknowledge_context",
+                        {
+                            "claim_id": claimed.structuredContent["id"],
+                            "context_revision_id": str(uuid4()),
+                        },
+                    )
+                    assert stale.isError
+                    acknowledged = await client.call_tool(
+                        "acknowledge_context",
+                        {
+                            "claim_id": claimed.structuredContent["id"],
+                            "context_revision_id": claimed.structuredContent[
+                                "context"
+                            ]["id"],
+                        },
+                    )
+                    assert not acknowledged.isError
+                    assert (
+                        acknowledged.structuredContent[
+                            "acknowledged_context_revision"
+                        ]
+                        == 1
+                    )
                     human.delete("/api/agent-credentials")
                     denied = await client.call_tool(
                         "report_activity", {"summary": "Old connection"}
@@ -161,10 +265,11 @@ def test_mcp_initialize_tools_and_activity_round_trip():
         assert human.get("/api/plans").json()[0]["title"] == "MCP plan"
         json.dumps(sessions)
     finally:
-        process.terminate()
-        process.wait(timeout=10)
-        assert process.stderr is not None
-        assert token.encode() not in process.stderr.read()
+        service.should_exit = True
+        thread.join(timeout=10)
+        captured = capfd.readouterr()
+        assert token not in captured.out
+        assert token not in captured.err
 
 
 def test_connector_cli_requires_secure_server_and_interactive_login():

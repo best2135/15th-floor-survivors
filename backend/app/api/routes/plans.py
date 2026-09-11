@@ -18,6 +18,7 @@ from backend.app.integrations.linear import (
     inspect_workspace,
 )
 from backend.app.models import (
+    ContextRevision,
     LinearAPIKeyInput,
     LinearConnection,
     LinearConnectionInput,
@@ -518,6 +519,20 @@ def approve_plan(proposal_id: UUID, coordinator: Coordinator, db: Db):
         proposal.sync_state = "pending"
         db.add(proposal)
         for item in items:
+            db.add(
+                ContextRevision(
+                    plan_item_id=item.id,
+                    source_plan_revision=proposal.revision,
+                    approved_spec={
+                        "title": proposal.title,
+                        "task_description": item.description,
+                    },
+                    acceptance_criteria=item.acceptance_criteria,
+                    context=item.context,
+                    contracts=item.contracts,
+                    dependencies=item.dependencies,
+                )
+            )
             db.add(SyncOperation(plan_item_id=item.id))
         db.commit()
     sync_plan(db, proposal)

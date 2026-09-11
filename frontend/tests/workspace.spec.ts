@@ -346,3 +346,120 @@ test("coordinator connects Linear, edits a plan, and approves it", async ({
     fullPage: true,
   });
 });
+
+test("team tables open claimed task context", async ({ page }) => {
+  const setup = await page.request.post("/api/setup", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      setup_key: "browser-test-setup-key-with-32-characters",
+      workspace_name: "15th Floor",
+      name: "Drew",
+      email: "drew@example.com",
+      password: "correct horse battery staple",
+    },
+  });
+  if (setup.status() === 409) {
+    const login = await page.request.post("/api/login", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        email: "drew@example.com",
+        password: "correct horse battery staple",
+      },
+    });
+    expect(login.status()).toBe(200);
+  }
+  const workspace = await page.request.get("/api/workspace");
+  const owner = (await workspace.json()).current_member;
+  const taskId = "b859a25e-89a4-42eb-bb76-3aa96e6ec7dd";
+  const context = {
+    id: "ee80ac61-7789-4a62-bca5-f98c84f80a34",
+    revision: 1,
+    approved_spec: {
+      title: "Claim context",
+      task_description: "Claim synchronized assigned work.",
+    },
+    acceptance_criteria: ["Only one work session owns the task."],
+    context: "Reuse the approved plan and work session.",
+    contracts: ["POST /api/agent/claims is idempotent."],
+    dependencies: [],
+    upstream_evidence: [],
+    blockers: [],
+    repository_instructions: ["AGENTS.md"],
+  };
+  const claim = {
+    id: "4b410833-8954-457b-9068-2b10e6ffd6db",
+    status: "active",
+    member_id: owner.id,
+    work_session_id: "e1bb73f9-3022-45ac-a722-d11984424eea",
+    branch: "feat/claim-context",
+    worktree: "claim-context",
+    claimed_at: "2026-09-11T06:00:00Z",
+    acknowledged_context_revision: 1,
+    activity: {
+      id: "e1bb73f9-3022-45ac-a722-d11984424eea",
+      member_id: owner.id,
+      label: "Codex",
+      summary: "Implementing task claims.",
+      last_reported_at: "2026-09-11T06:05:00Z",
+      freshness: "recent",
+    },
+    task: {
+      id: taskId,
+      key: "claim-api",
+      title: "Build task claims",
+      owner_member_id: owner.id,
+      linear_identifier: "PRO-7",
+    },
+    context,
+  };
+  await page.route("**/api/claims", (route) =>
+    route.fulfill({ json: [claim] }),
+  );
+  await page.route(`**/api/tasks/${taskId}`, (route) =>
+    route.fulfill({
+      json: {
+        task: {
+          id: taskId,
+          key: "claim-api",
+          position: 0,
+          title: "Build task claims",
+          description: "Claim synchronized assigned work.",
+          acceptance_criteria: context.acceptance_criteria,
+          suggested_owner_member_id: owner.id,
+          owner_rationale: "Owns the coordination backend.",
+          context: "Reuse the approved plan and work session.",
+          contracts: context.contracts,
+          dependencies: [],
+          linear_issue_id: "linear-issue-7",
+          linear_identifier: "PRO-7",
+          linear_url: "https://linear.app/product/issue/PRO-7",
+        },
+        owner,
+        context,
+        claim,
+      },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("columnheader", { name: "Current work" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "PRO-7 Build task claims" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Build task claims" }),
+  ).toBeVisible();
+  await expect(page.getByText("Acknowledged r1")).toBeVisible();
+  await expect(page.getByText("Approved spec")).toBeVisible();
+  await expect(
+    page.getByText("POST /api/agent/claims is idempotent."),
+  ).toBeVisible();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: test.info().outputPath("task-context.png"),
+    fullPage: true,
+  });
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Activity" }).click();
+  await expect(page.getByText("Revision 1")).toBeVisible();
+  await expect(page.getByText("Acknowledged", { exact: true })).toBeVisible();
+});

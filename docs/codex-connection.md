@@ -1,6 +1,6 @@
 # Connect an existing Codex client
 
-The server uses standalone FastMCP 3. This connector is for a member who has already joined the workspace. It exposes two MCP tools: `check_connection` and `report_activity`. It does not create Codex chats, claim tasks, or run a background work loop.
+The server uses standalone FastMCP 3. This connector is for a member who has already joined the workspace. It exposes `check_connection`, `report_activity`, `submit_plan`, `claim_task`, and `acknowledge_context`. It does not create Codex chats or run a background work loop.
 
 ## Windows setup
 
@@ -19,6 +19,8 @@ The second command stores an absolute checkout directory after PowerShell expand
 
 Restart Codex to load the connector. In Codex CLI, check `/mcp` for `team-workspace`; then ask Codex to use `check_connection`. It should return your member name, workspace, and work-session identifier. Ask it to call `report_activity` with a short work update. Refresh the web team's Work sessions section and confirm your report appears. Repeat with the existing Codex desktop interface.
 
+The coordinator's Codex can use `submit_plan` to create a draft for human review. After a coordinator approves and synchronizes a plan, an assigned member's Codex uses `claim_task` with the task ID plus its branch and worktree references. The returned context package identifies its revision and points the agent to `AGENTS.md`. After reading that package, the repository instructions, and relevant local code, the same session calls `acknowledge_context` with the returned claim and context revision IDs.
+
 Codex configuration may be shared across its interfaces, but this must be verified on the team's actual Windows installations. A blocked launch, missing uv executable, locked credential store, or unavailable workspace is a setup failure, not a successful connection.
 
 ## Meaning of a report
@@ -27,7 +29,7 @@ The service derives ownership from the agent credential, not model-supplied memb
 
 A report less than five minutes old is labeled Recent report. Older reports and revoked/expired connections are labeled Unknown. Neither label proves the local coding agent is still running. The browser refreshes visible reports every 30 seconds and has a manual refresh control. Closing Codex does not complete a task or change ownership.
 
-Keep summaries short and free of secrets, source code, or full conversations. The connector sends only the requested summary and connection metadata; it does not inspect local files.
+Keep summaries short and free of secrets, source code, or full conversations. The connector sends only the requested summary, task identifiers, and branch/worktree references. It does not inspect or upload local files; the agent reads repository instructions and code through its normal local workspace access.
 
 ## Reconnect or revoke
 
@@ -37,6 +39,6 @@ If access expires or is revoked, reconnect in the terminal and restart Codex. Ne
 
 ## Verification status
 
-Automated service and stdio MCP checks run against PostgreSQL on Linux. Windows Credential Manager, an actual Windows Codex CLI session, and the existing Windows Codex desktop interface still require hands-on verification before ticket #3 can be marked complete. The browser tests exercise report visibility and revocation against the real service, but do not establish Windows support.
+Automated service and stdio MCP checks run against PostgreSQL on Linux. Windows Credential Manager, an actual Windows Codex CLI session, and the existing Windows Codex desktop interface remain tracked in issue #11. Linux checks do not establish Windows support.
 
 References: [Codex MCP configuration](https://developers.openai.com/codex/mcp), [FastMCP 3](https://gofastmcp.com/v3/servers/server), and [Python keyring](https://keyring.readthedocs.io/en/latest/).
