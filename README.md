@@ -111,6 +111,9 @@ backend/
   app/
     main.py              # App assembly and middleware
     models.py            # SQLModel tables and public schemas
+    task_details.py      # Task context and detail read projection
+    review_handoffs.py   # Review, merge, and completion transitions
+    plan_sync.py         # Durable Linear plan synchronization
     api/
       main.py            # Router assembly
       deps.py            # Database and authentication dependencies
@@ -132,12 +135,23 @@ backend/
       security.py
   connector.py           # Local FastMCP 3 connector
 frontend/
+  src/App.tsx            # Session and navigation seam
+  src/components/
+    WorkspaceAccess.tsx  # Setup, sign-in, and invitation access
+    TeamOverview.tsx     # Members, activity, and invitations
   src/components/ui/     # Installed shadcn component source
+  src/lib/contracts.ts   # Shared coordination response types
 migrations/
 tests/
+  scenarios.py           # Reusable public workflow setup
 ```
 
-Python dependencies remain in the root uv project. Routes query SQLModel directly; there is no generic repository or service framework. This borrows structure from the [FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template), not its unrelated integrations or deployment stack.
+Python dependencies remain in the root uv project. Routes are HTTP adapters;
+focused coordination modules own task-detail reads and durable state
+transitions. There is no generic repository or service framework. This borrows
+structure from the
+[FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template),
+not its unrelated integrations or deployment stack.
 
 ### shadcn/ui
 
