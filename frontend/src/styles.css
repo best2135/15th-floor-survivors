@@ -1143,7 +1143,7 @@ h1 {
 }
 
 .decision-page {
-  max-width: 1120px;
+  width: 100%;
 }
 .decision-page .page-heading p {
   margin-top: 6px;
@@ -1195,7 +1195,7 @@ h1 {
 }
 
 .plan-page {
-  max-width: 1060px;
+  width: 100%;
 }
 .plan-page .page-heading {
   position: relative;
@@ -1259,7 +1259,7 @@ h1 {
   color: var(--muted);
   font-size: 13px;
 }
-.linear-connected span + span {
+.linear-connected .connection-count {
   margin-left: auto;
 }
 .plan-empty {
@@ -1405,7 +1405,7 @@ h1 {
     align-items: stretch;
     flex-direction: column;
   }
-  .linear-connected span + span {
+  .linear-connected .connection-count {
     margin-left: 0;
   }
   .plan-toolbar [data-slot="select-trigger"] {
