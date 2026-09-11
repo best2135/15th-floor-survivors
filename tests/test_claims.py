@@ -23,6 +23,7 @@ INSPECTION = {
 
 
 def ready_task(monkeypatch):
+    from backend.app import plan_sync
     from backend.app.api.routes import plans
 
     human = TestClient(app, headers={"X-Requested-With": "workspace"})
@@ -58,7 +59,7 @@ def ready_task(monkeypatch):
         == 200
     )
     monkeypatch.setattr(
-        plans,
+        plan_sync,
         "create_issue",
         lambda *args: {
             "id": "linear-issue-1",
@@ -194,7 +195,8 @@ def test_owner_claims_and_acknowledges_curated_context(monkeypatch):
 
 def test_claim_race_and_owner_boundaries(monkeypatch):
     human, agent, first_session, task, token = ready_task(monkeypatch)
-    from backend.app.api.routes import claims, plans
+    from backend.app import plan_sync
+    from backend.app.api.routes import claims
 
     monkeypatch.setattr(
         claims,
@@ -262,7 +264,7 @@ def test_claim_race_and_owner_boundaries(monkeypatch):
     claim_id = winning_response.json()["id"]
 
     monkeypatch.setattr(
-        plans,
+        plan_sync,
         "create_issue",
         lambda *args: {
             "id": "linear-issue-2",
@@ -354,7 +356,8 @@ def test_claim_race_and_owner_boundaries(monkeypatch):
 
 def test_draft_and_unsynchronized_tasks_are_not_claimable(monkeypatch):
     human, agent, _, _, _ = ready_task(monkeypatch)
-    from backend.app.api.routes import claims, plans
+    from backend.app import plan_sync
+    from backend.app.api.routes import claims
     from backend.app.integrations.linear import LinearUncertainError
 
     member_id = human.get("/api/workspace").json()["current_member"]["id"]
@@ -401,7 +404,7 @@ def test_draft_and_unsynchronized_tasks_are_not_claimable(monkeypatch):
     )
 
     monkeypatch.setattr(
-        plans,
+        plan_sync,
         "create_issue",
         lambda *args: (_ for _ in ()).throw(
             LinearUncertainError("Linear did not confirm the request.")

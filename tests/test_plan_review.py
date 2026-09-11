@@ -246,9 +246,7 @@ def test_agent_submits_draft_and_only_coordinator_approves(monkeypatch):
             "url": f"https://linear.app/product/issue/PRO-{number}",
         }
 
-    monkeypatch.setattr(
-        "backend.app.api.routes.plans.create_issue", create_issue
-    )
+    monkeypatch.setattr("backend.app.plan_sync.create_issue", create_issue)
     approved = coordinator.post(f"/api/plans/{proposal['id']}/approve")
     assert approved.status_code == 200, approved.text
     assert approved.json()["sync_state"] == "synced"
@@ -306,9 +304,7 @@ def test_dependencies_stay_draft_and_uncertain_sync_reconciles(monkeypatch):
             "url": "https://linear.app/product/issue/PRO-1",
         }
 
-    monkeypatch.setattr(
-        "backend.app.api.routes.plans.create_issue", create_issue
-    )
+    monkeypatch.setattr("backend.app.plan_sync.create_issue", create_issue)
     first = coordinator.post(f"/api/plans/{proposal['id']}/approve")
     assert first.status_code == 200
     assert first.json()["sync_state"] == "uncertain"
@@ -333,13 +329,13 @@ def test_dependencies_stay_draft_and_uncertain_sync_reconciles(monkeypatch):
     )
 
     monkeypatch.setattr(
-        "backend.app.api.routes.plans.create_issue",
+        "backend.app.plan_sync.create_issue",
         lambda *args: (_ for _ in ()).throw(
             AssertionError("uncertain creates must reconcile first")
         ),
     )
     monkeypatch.setattr(
-        "backend.app.api.routes.plans.find_issue",
+        "backend.app.plan_sync.find_issue",
         lambda api_key, team_id, marker: {
             "id": "linear-issue-ui",
             "identifier": "PRO-2",

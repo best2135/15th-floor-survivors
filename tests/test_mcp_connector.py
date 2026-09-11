@@ -20,6 +20,7 @@ from backend.app.main import app
 
 
 def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
+    from backend.app import plan_sync
     from backend.app import review_handoffs as reviews
     from backend.app.api.routes import claims, github, plans
 
@@ -74,7 +75,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
         == 200
     )
     monkeypatch.setattr(
-        plans,
+        plan_sync,
         "create_issue",
         lambda *args: {
             "id": "linear-issue-1",

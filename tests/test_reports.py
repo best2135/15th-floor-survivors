@@ -6,6 +6,7 @@ from backend.app.main import app
 
 
 def ready_claims(monkeypatch):
+    from backend.app import plan_sync
     from backend.app.api.routes import claims, plans
 
     human = TestClient(app, headers={"X-Requested-With": "workspace"})
@@ -94,7 +95,7 @@ def ready_claims(monkeypatch):
             "url": f"https://linear.app/product/issue/PRO-{item.position + 1}",
         }
 
-    monkeypatch.setattr(plans, "create_issue", create_issue)
+    monkeypatch.setattr(plan_sync, "create_issue", create_issue)
     tokens = {
         "Drew": human.post("/api/agent-credentials").json()["token"],
         "Alice": alice.post("/api/agent-credentials").json()["token"],
