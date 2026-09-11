@@ -69,7 +69,11 @@ import { LoginForm } from "@/components/login-form";
 import AgentConnections, { ConnectCodex } from "@/components/AgentConnections";
 import { DecisionQueue } from "@/components/DecisionQueue";
 import { PlanReview } from "@/components/PlanReview";
-import { TaskDetails, type ClaimSummary } from "@/components/TaskDetails";
+import {
+  TaskDetails,
+  type ClaimSummary,
+  type ReviewHandoffSummary,
+} from "@/components/TaskDetails";
 
 type Member = {
   id: string;
@@ -130,6 +134,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
   const [activityVersion, setActivityVersion] = useState(0);
+  const [handoffs, setHandoffs] = useState<ReviewHandoffSummary[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [page, setPage] = useState<"team" | "plans" | "decisions">("team");
   const [activeView, setActiveView] = useState<"members" | "activity">(
@@ -168,16 +173,18 @@ export default function App() {
 
   async function refresh() {
     const current = await api<Workspace>("/workspace");
-    const [nextInvitations, nextClaims] = await Promise.all([
+    const [nextInvitations, nextClaims, nextHandoffs] = await Promise.all([
       current.current_member.role === "coordinator"
         ? api<Invitation[]>("/invitations")
         : Promise.resolve([]),
       api<ClaimSummary[]>("/claims"),
+      api<ReviewHandoffSummary[]>("/review-handoffs"),
     ]);
     setWorkspace(current);
     setInvitations(nextInvitations);
     setClaims(nextClaims);
     setActivityVersion((current) => current + 1);
+    setHandoffs(nextHandoffs);
   }
 
   useEffect(() => {
@@ -582,6 +589,9 @@ export default function App() {
   const activeClaimByMember = new Map(
     claims.map((claim) => [claim.member_id, claim]),
   );
+  const reviewByMember = new Map(
+    [...handoffs].reverse().map((handoff) => [handoff.member_id, handoff]),
+  );
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -787,6 +797,7 @@ export default function App() {
                         <TableBody>
                           {filteredMembers.map((member) => {
                             const claim = activeClaimByMember.get(member.id);
+                            const handoff = reviewByMember.get(member.id);
                             return (
                               <TableRow key={member.id}>
                                 <TableCell>
@@ -830,6 +841,17 @@ export default function App() {
                                         {claim.task.linear_identifier}
                                       </span>
                                       {claim.task.title}
+                                    </Button>
+                                  ) : handoff ? (
+                                    <Button
+                                      variant="ghost"
+                                      className="task-link"
+                                      onClick={() =>
+                                        setSelectedTaskId(handoff.task.id)
+                                      }
+                                    >
+                                      <span>PR #{handoff.pull_number}</span>
+                                      {handoff.task.title}
                                     </Button>
                                   ) : (
                                     <span className="muted">Unclaimed</span>

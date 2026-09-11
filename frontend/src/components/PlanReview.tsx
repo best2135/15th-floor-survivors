@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { GitHubSetup } from "@/components/GitHubSetup";
 import { api } from "@/lib/api";
 
 type Member = {
@@ -381,7 +382,8 @@ export function PlanReview({
           </Badge>
           <span>{connection.team?.name}</span>
           <span className="connection-count">
-            {connection.mappings.length} members mapped
+            {connection.mappings.length}{" "}
+            {connection.mappings.length === 1 ? "member" : "members"} mapped
           </span>
           {coordinator && (
             <Button
@@ -394,6 +396,8 @@ export function PlanReview({
           )}
         </div>
       )}
+
+      <GitHubSetup members={members} coordinator={coordinator} />
 
       {plans.length === 0 ? (
         <div className="plan-empty">

@@ -87,6 +87,21 @@ This private MVP uses one coordinator-owned personal API key. OAuth is required
 before distributing the app to unrelated workspaces. Real Linear verification
 still requires a coordinator-provided key and selected team.
 
+## GitHub review handoff
+
+In Plan review, the coordinator connects the project as `owner/repository` with
+a fine-grained token restricted to that repository and maps every joined member
+to a collaborator. The token needs metadata, pull request, checks, and commit
+status read access. Branch-protection read access is used when the repository
+plan exposes it; unavailable policy data is recorded as unknown and prevents a
+merge from being labeled compliant. The token is encrypted with the same
+provider secret and never returned to the browser or MCP tools.
+
+An owner uses `handoff_pull_request` after refreshing from main and recording
+verification results. GitHub remains authoritative for checks, peer approval,
+and merge state. The app never merges automatically; it records policy violations
+factually and retries Linear completion when provider confirmation is uncertain.
+
 ## Project layout
 
 The backend follows the useful boundaries of the FastAPI full-stack template:
@@ -105,8 +120,12 @@ backend/
         invitations.py
         agents.py
         plans.py
+        reports.py
+        reviews.py
+        github.py
     integrations/
-      linear.py         # Linear GraphQL boundary
+      linear.py          # Linear GraphQL boundary
+      github.py          # GitHub REST boundary
     core/
       config.py
       db.py

@@ -12,6 +12,7 @@ from backend.app.api.routes.reports import (
     decision_views_for_task,
     report_views_for_task,
 )
+from backend.app.api.routes.reviews import handoff_for_task
 from backend.app.core.security import decrypt_provider_secret
 from backend.app.integrations.linear import LinearAPIError, issue_owner
 from backend.app.models import (
@@ -407,4 +408,5 @@ def task_detail(task_id: UUID, member: CurrentMember, db: Db):
         "reports": report_views_for_task(db, task.id),
         "decisions": decision_views_for_task(db, task.id),
         "reassignment": reassignment_for_task(db, task.id),
+        "handoff": handoff_for_task(db, task.id),
     }

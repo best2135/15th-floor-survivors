@@ -20,7 +20,7 @@ from backend.app.main import app
 
 
 def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
-    from backend.app.api.routes import claims, plans
+    from backend.app.api.routes import claims, github, plans, reviews
 
     human = TestClient(app, headers={"X-Requested-With": "workspace"})
     assert (
@@ -89,6 +89,57 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
             "assignee_id": "linear-drew",
         },
     )
+    monkeypatch.setattr(
+        github,
+        "inspect_repository",
+        lambda *args: {
+            "repository": {
+                "id": "101",
+                "name": "example/project",
+                "url": "https://github.com/example/project",
+                "default_branch": "main",
+                "required_checks": [],
+                "required_checks_known": True,
+            },
+            "collaborators": [{"id": "1", "login": "drew"}],
+        },
+    )
+    assert (
+        human.post(
+            "/api/github/connection",
+            json={
+                "token": "github_pat_test_token_with_enough_characters",
+                "repository": "example/project",
+                "mappings": [
+                    {"member_id": member["id"], "github_user_id": "1"}
+                ],
+            },
+        ).status_code
+        == 200
+    )
+    monkeypatch.setattr(
+        reviews,
+        "pull_request",
+        lambda *args: {
+            "id": "700",
+            "number": 7,
+            "url": "https://github.com/example/project/pull/7",
+            "title": "PRO-1: Test MCP proposal",
+            "body": "Implements PRO-1.",
+            "state": "open",
+            "draft": False,
+            "merged": False,
+            "merged_at": None,
+            "merge_commit_sha": None,
+            "author_id": "1",
+            "author_login": "drew",
+            "head_branch": "feat/mcp-claim",
+            "head_sha": "a" * 40,
+            "head_repository_id": "101",
+            "base_branch": "main",
+            "base_repository_id": "101",
+        },
+    )
     token = human.post("/api/agent-credentials").json()["token"]
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -139,6 +190,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         "report_task_progress",
                         "report_task_blocker",
                         "get_claim_decisions",
+                        "handoff_pull_request",
                         "report_activity",
                         "submit_plan",
                     }
@@ -284,13 +336,11 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         "report_task_blocker",
                         {
                             "claim_id": claimed.structuredContent["id"],
-                            "report_key": "mcp-contract-blocker",
-                            "blocker_kind": "contract",
-                            "summary": "The approved response needs review.",
-                            "contracts": ["GET /shared"],
-                            "evidence": [
-                                "https://github.com/example/repo/pull/10"
-                            ],
+                            "report_key": "mcp-implementation-blocker",
+                            "blocker_kind": "implementation",
+                            "summary": (
+                                "The implementation choice needs review."
+                            ),
                         },
                     )
                     assert not blocker.isError
@@ -298,35 +348,22 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         "get_claim_decisions",
                         {"claim_id": claimed.structuredContent["id"]},
                     )
-                    assert (
-                        decisions.structuredContent["decisions"][0]["status"]
-                        == "open"
-                    )
-                    decision_id = decisions.structuredContent["decisions"][0][
-                        "id"
-                    ]
-                    resolved = human.post(
-                        f"/api/decisions/{decision_id}/resolve",
-                        json={"resolution": "Keep the approved response."},
-                    )
-                    assert resolved.status_code == 200
-                    decisions = await client.call_tool(
-                        "get_claim_decisions",
-                        {"claim_id": claimed.structuredContent["id"]},
+                    assert decisions.structuredContent["decisions"] == []
+                    handed_off = await client.call_tool(
+                        "handoff_pull_request",
+                        {
+                            "claim_id": claimed.structuredContent["id"],
+                            "pull_number": 7,
+                            "verification_evidence": ["pytest: passed"],
+                        },
                     )
                     assert (
-                        decisions.structuredContent["decisions"][0]["status"]
-                        == "resolved"
+                        handed_off.structuredContent["status"]
+                        == "awaiting_review"
                     )
                     resumed = await client.call_tool("check_connection", {})
-                    assert (
-                        resumed.structuredContent["claim"]["id"]
-                        == (claimed.structuredContent["id"])
-                    )
-                    assert (
-                        resumed.structuredContent["decisions"][0]["status"]
-                        == "resolved"
-                    )
+                    assert resumed.structuredContent["claim"] is None
+                    assert resumed.structuredContent["decisions"] == []
                     denied_report = await client.call_tool(
                         "report_task_progress",
                         {
@@ -346,7 +383,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
         asyncio.run(protocol())
         sessions = human.get("/api/work-sessions").json()
         assert len(sessions) == 1
-        assert sessions[0]["summary"] == "The approved response needs review."
+        assert sessions[0]["summary"] == "Awaiting review: PR #7."
         assert sessions[0]["freshness"] == "unknown"
         assert human.get("/api/plans").json()[0]["title"] == "MCP plan"
         json.dumps(sessions)

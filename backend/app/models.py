@@ -45,6 +45,15 @@ WorkReference = Annotated[
         pattern=r"^[^\x00-\x1f\x7f]+$",
     ),
 ]
+RepositoryName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=3,
+        max_length=200,
+        pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+    ),
+]
 CREDENTIAL_PATTERN = re.compile(
     r"(?i)(?:api[_ -]?key|access[_ -]?token|password|secret)"
     r"\s*[:=]\s*\S{8,}|\b(?:lin_api_|sk-|gh[pousr]_)"
@@ -148,6 +157,33 @@ class LinearMemberMapping(SQLModel, table=True):
     linear_user_id: str
     linear_name: str
     linear_email: str
+
+
+class GitHubConnection(SQLModel, table=True):
+    workspace_id: int = Field(primary_key=True, foreign_key="workspace.id")
+    repository_id: str
+    repository: str
+    repository_url: str
+    default_branch: str
+    required_checks: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    required_checks_known: bool = True
+    token_ciphertext: str
+    connected_by_id: UUID = Field(foreign_key="member.id")
+    connected_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class GitHubMemberMapping(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("workspace_id", "github_user_id"),)
+    member_id: UUID = Field(primary_key=True, foreign_key="member.id")
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    github_user_id: str
+    github_login: str
 
 
 class PlanProposal(SQLModel, table=True):
@@ -412,6 +448,64 @@ class CoordinationDecision(SQLModel, table=True):
     )
 
 
+class ReviewHandoff(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("pull_number > 0"),
+        CheckConstraint("status IN ('awaiting_review', 'merged')"),
+        CheckConstraint(
+            "policy_status IN ('pending', 'compliant', 'violation')"
+        ),
+        CheckConstraint(
+            "linear_sync_state IN "
+            "('not_started', 'pending', 'synced', 'failed', 'uncertain')"
+        ),
+        UniqueConstraint("repository_id", "pull_request_id"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    claim_id: UUID = Field(foreign_key="taskclaim.id", unique=True)
+    context_revision_id: UUID = Field(foreign_key="contextrevision.id")
+    repository_id: str
+    pull_request_id: str
+    pull_number: int
+    pull_request_url: str
+    base_branch: str
+    head_branch: str
+    head_sha: str
+    status: str = "awaiting_review"
+    verification_evidence: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    checks: list[dict[str, str | None]] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    peer_review: dict[str, str] | None = Field(
+        default=None,
+        sa_column=Column(JSONB, nullable=True),
+    )
+    policy_status: str = "pending"
+    policy_violations: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    merge_commit_sha: str | None = None
+    linear_sync_state: str = "not_started"
+    last_error: str | None = None
+    submitted_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    refreshed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    merged_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
 class Credentials(SQLModel):
     model_config = SQLModelConfig(extra="forbid")
     email: EmailStr
@@ -549,6 +643,65 @@ class LinearConnectionView(SQLModel):
     connected: bool
     team: LinearTeamIdentity | None = None
     mappings: list[LinearMappingView] = Field(default_factory=list)
+
+
+class GitHubTokenInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    token: SecretStr = Field(min_length=20, max_length=256)
+    repository: RepositoryName
+
+
+class GitHubCollaboratorView(SQLModel):
+    id: str
+    login: str
+
+
+class GitHubRepositoryView(SQLModel):
+    id: str
+    name: str
+    url: str
+    default_branch: str
+    required_checks: list[str]
+    required_checks_known: bool
+
+
+class GitHubInspectionView(SQLModel):
+    repository: GitHubRepositoryView
+    collaborators: list[GitHubCollaboratorView]
+
+
+class GitHubMappingInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    member_id: UUID
+    github_user_id: Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class GitHubConnectionInput(GitHubTokenInput):
+    mappings: list[GitHubMappingInput] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def unique_mappings(self) -> Self:
+        member_ids = [mapping.member_id for mapping in self.mappings]
+        github_ids = [mapping.github_user_id for mapping in self.mappings]
+        if len(member_ids) != len(set(member_ids)) or len(github_ids) != len(
+            set(github_ids)
+        ):
+            raise ValueError(
+                "Each member and GitHub collaborator must be mapped once."
+            )
+        return self
+
+
+class GitHubMappingView(SQLModel):
+    member_id: UUID
+    github_user_id: str
+    github_login: str
+
+
+class GitHubConnectionView(SQLModel):
+    connected: bool
+    repository: GitHubRepositoryView | None = None
+    mappings: list[GitHubMappingView] = Field(default_factory=list)
 
 
 class PlanItemInput(SQLModel):
@@ -800,6 +953,23 @@ class ReassignmentInput(SQLModel):
         return self
 
 
+class ReviewHandoffInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    pull_number: int = Field(ge=1)
+    verification_evidence: list[Detail] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if any(
+            CREDENTIAL_PATTERN.search(value)
+            for value in self.verification_evidence
+        ):
+            raise ValueError(
+                "Verification evidence must not include credentials."
+            )
+        return self
+
+
 class ReassignmentView(SQLModel):
     id: UUID
     task_id: UUID
@@ -819,6 +989,34 @@ class ResumeView(SQLModel):
     decisions: list[CoordinationDecisionView]
 
 
+class ReviewHandoffView(SQLModel):
+    id: UUID
+    claim_id: UUID
+    member_id: UUID
+    task: ClaimedTaskView
+    pull_number: int
+    pull_request_url: str
+    base_branch: str
+    head_branch: str
+    head_sha: str
+    status: Literal["awaiting_review", "merged"]
+    verification_evidence: list[str]
+    required_checks: list[str]
+    required_checks_known: bool
+    checks: list[dict[str, str | None]]
+    peer_review: dict[str, str] | None
+    policy_status: Literal["pending", "compliant", "violation"]
+    policy_violations: list[str]
+    merge_commit_sha: str | None
+    linear_sync_state: Literal[
+        "not_started", "pending", "synced", "failed", "uncertain"
+    ]
+    last_error: str | None
+    submitted_at: datetime
+    refreshed_at: datetime | None
+    merged_at: datetime | None
+
+
 class TaskDetailView(SQLModel):
     task: PlanItemView
     owner: PublicMember
@@ -827,3 +1025,4 @@ class TaskDetailView(SQLModel):
     reports: list[TaskReportView]
     decisions: list[CoordinationDecisionView]
     reassignment: ReassignmentView | None
+    handoff: ReviewHandoffView | None
