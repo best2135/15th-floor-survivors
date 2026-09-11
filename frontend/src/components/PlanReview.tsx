@@ -380,7 +380,9 @@ export function PlanReview({
             Connected
           </Badge>
           <span>{connection.team?.name}</span>
-          <span>{connection.mappings.length} members mapped</span>
+          <span className="connection-count">
+            {connection.mappings.length} members mapped
+          </span>
           {coordinator && (
             <Button
               variant="ghost"
