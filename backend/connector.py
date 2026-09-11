@@ -1,0 +1,185 @@
+"""Local MCP connector with credentials kept out of tool inputs and output."""
+
+import argparse
+import getpass
+import sys
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+import keyring
+from fastmcp import FastMCP
+from keyring.errors import KeyringError
+
+SERVICE = "team-workspace-agent"
+
+
+def server_url(value: str) -> str:
+    url = urlsplit(value.strip())
+    if (
+        url.scheme not in {"http", "https"}
+        or not url.hostname
+        or url.username
+        or url.password
+        or url.query
+        or url.fragment
+        or url.path not in {"", "/"}
+    ):
+        raise ValueError(
+            "Use the workspace origin, "
+            "for example https://workspace.example.com."
+        )
+    _ = url.port
+    if url.scheme == "http" and url.hostname not in {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    }:
+        raise ValueError("Use HTTPS; HTTP is allowed only on loopback.")
+    return value.strip().rstrip("/")
+
+
+def build_mcp(server: str, token: str) -> FastMCP:
+    server = server_url(server)
+    session_id = str(uuid4())
+    mcp = FastMCP(
+        "Team workspace",
+        instructions=(
+            "Use check_connection when the user starts a work session. "
+            "Use report_activity for meaningful, concise status updates. "
+            "Exclude credentials, source code and full conversations. "
+            "Reports do not prove ongoing execution. No background loop."
+        ),
+    )
+
+    async def request(path: str, body: dict | None = None) -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(
+                base_url=server,
+                timeout=15,
+                follow_redirects=False,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "X-Requested-With": "workspace",
+                },
+            ) as client:
+                response = await client.request(
+                    "POST" if body is not None else "GET", path, json=body
+                )
+        except httpx.HTTPError:
+            raise ValueError(
+                "Workspace unavailable. Retry after reconnecting."
+            ) from None
+        if response.status_code == 401:
+            raise ValueError(
+                "Agent access expired or revoked. Run connector login again."
+            )
+        if not response.is_success:
+            raise ValueError(
+                "Workspace rejected this request. Check ownership and input."
+            )
+        return response.json()
+
+    @mcp.tool()
+    async def check_connection() -> dict[str, Any]:
+        """Identify the member and record this user-started work session."""
+        identity = await request("/api/agent/identity")
+        session = await request(
+            "/api/agent/work-sessions", {"id": session_id, "label": "Codex"}
+        )
+        return {
+            "member": identity["member"],
+            "workspace": identity["workspace"],
+            "session": session,
+        }
+
+    @mcp.tool()
+    async def report_activity(summary: str) -> dict[str, Any]:
+        """Report session activity, without implying ongoing execution."""
+        summary = summary.strip()
+        if not 1 <= len(summary) <= 280:
+            raise ValueError(
+                "Use a status summary between 1 and 280 characters."
+            )
+        await request(
+            "/api/agent/work-sessions", {"id": session_id, "label": "Codex"}
+        )
+        return await request(
+            f"/api/agent/work-sessions/{session_id}/activity",
+            {"summary": summary},
+        )
+
+    return mcp
+
+
+def login(server: str) -> None:
+    if not sys.stdin.isatty():
+        raise ValueError("Run login in an interactive terminal.")
+    email = input("Workspace email: ").strip()
+    password = getpass.getpass("Workspace password: ")
+    with httpx.Client(
+        base_url=server,
+        timeout=15,
+        follow_redirects=False,
+        headers={"X-Requested-With": "workspace"},
+    ) as client:
+        response = client.post(
+            "/api/login", json={"email": email, "password": password}
+        )
+        if not response.is_success:
+            raise ValueError(
+                "Sign-in failed. Check credentials or wait before retrying."
+            )
+        try:
+            issued = client.post("/api/agent-credentials")
+            if not issued.is_success:
+                raise ValueError("Could not authorize this agent connection.")
+            try:
+                keyring.set_password(SERVICE, server, issued.json()["token"])
+            except KeyringError:
+                try:
+                    client.delete("/api/agent-credentials").raise_for_status()
+                except httpx.HTTPError:
+                    print(
+                        "Revocation was not confirmed. Sign in to the web "
+                        "workspace and choose Revoke my agent access.",
+                        file=sys.stderr,
+                    )
+                raise
+        finally:
+            client.post("/api/logout")
+    print("Agent access saved in the OS credential store. Expires in 30 days.")
+    print("Follow the setup guide to add this connector and restart Codex.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Connect an existing Codex client to your workspace."
+    )
+    parser.add_argument("action", choices=["login", "serve"])
+    parser.add_argument("--server", required=True, type=server_url)
+    args = parser.parse_args()
+    try:
+        if args.action == "login":
+            login(args.server)
+        else:
+            token = keyring.get_password(SERVICE, args.server)
+            if not token:
+                raise ValueError(
+                    "No agent credential found. Run connector login first."
+                )
+            build_mcp(args.server, token).run(
+                transport="stdio", show_banner=False, log_level="WARNING"
+            )
+    except (ValueError, KeyringError, httpx.HTTPError):
+        print(
+            "Connection failed. Check sign-in and the OS credential store. "
+            "Use the connector setup guide to reconnect.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    main()

@@ -5,11 +5,16 @@ from sqlalchemy import create_engine, text
 
 url = os.environ.get(
     "BROWSER_DATABASE_URL",
-    "postgresql+psycopg://workspace:local-development-only@localhost:54329/workspace_browser_test",
+    "postgresql+psycopg://workspace:"
+    "local-development-only@localhost:54329/workspace_browser_test",
 )
 engine = create_engine(url)
-if not engine.url.database or not engine.url.database.endswith("_browser_test"):
-    raise RuntimeError("Browser checks require a dedicated _browser_test database.")
+if not engine.url.database or not engine.url.database.endswith(
+    "_browser_test"
+):
+    raise RuntimeError(
+        "Browser checks require a dedicated _browser_test database."
+    )
 with engine.begin() as connection:
     connection.execute(text("DROP SCHEMA public CASCADE"))
     connection.execute(text("CREATE SCHEMA public"))
@@ -22,5 +27,15 @@ os.environ.update(
 )
 subprocess.run(["uv", "run", "alembic", "upgrade", "head"], check=True)
 subprocess.run(
-    ["uv", "run", "uvicorn", "backend.app:app", "--host", "127.0.0.1", "--port", "8001"], check=True
+    [
+        "uv",
+        "run",
+        "uvicorn",
+        "backend.app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8001",
+    ],
+    check=True,
 )

@@ -1,8 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   Check,
-  ChevronDown,
   Copy,
   Layers2,
   Loader2,
@@ -10,13 +15,32 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sun,
   Users,
   X,
 } from "lucide-react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +48,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+
+import { api } from "@/lib/api";
+import { LoginForm } from "@/components/login-form";
+import AgentConnections, { ConnectCodex } from "@/components/AgentConnections";
 
 type Member = {
   id: string;
@@ -34,45 +62,34 @@ type Member = {
 type Workspace = { name: string; current_member: Member; members: Member[] };
 type Invitation = { id: string; email: string; expires_at: string };
 
-async function api<T>(path: string, method = "GET", body?: object): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`/api${path}`, {
-      method,
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Requested-With": "workspace",
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new Error(
-      "Cannot reach your workspace. Check your connection and try again.",
-    );
-  }
-  if (!response.ok) {
-    const data = await response.json().catch(() => null);
-    throw new Error(
-      typeof data?.detail === "string"
-        ? data.detail
-        : "Check the information entered and try again.",
-    );
-  }
-  return response.status === 204 ? (undefined as T) : response.json();
+function MemberAvatar({ name }: { name: string }) {
+  return (
+    <Avatar aria-hidden="true">
+      <AvatarFallback>
+        {name
+          .split(" ")
+          .map((part) => part[0])
+          .slice(0, 2)
+          .join("")
+          .toUpperCase()}
+      </AvatarFallback>
+    </Avatar>
+  );
 }
 
-function Avatar({ name, index = 0 }: { name: string; index?: number }) {
-  return (
-    <span className={`avatar avatar-${index % 3}`} aria-hidden="true">
-      {name
-        .split(" ")
-        .map((n) => n[0])
-        .slice(0, 2)
-        .join("")
-        .toUpperCase()}
-    </span>
+function moveTabPill(list: HTMLDivElement, animate: boolean) {
+  const pill = list.querySelector<HTMLElement>(".t-tabs-pill");
+  const active = list.querySelector<HTMLElement>(
+    '[role="tab"][aria-selected="true"]',
   );
+  if (!pill || !active) return;
+  if (!animate) pill.style.transition = "none";
+  pill.style.transform = `translateX(${active.offsetLeft}px)`;
+  pill.style.width = `${active.offsetWidth}px`;
+  if (!animate) {
+    void pill.offsetWidth;
+    pill.style.removeProperty("transition");
+  }
 }
 
 export default function App() {
@@ -92,7 +109,34 @@ export default function App() {
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [inviteLink, setInviteLink] = useState("");
   const [copied, setCopied] = useState(false);
+  const [activeView, setActiveView] = useState<"members" | "activity">(
+    "members",
+  );
+  const [memberQuery, setMemberQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<
+    "all" | "coordinator" | "member"
+  >("all");
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const tabsReady = useRef(false);
   const coordinator = workspace?.current_member.role === "coordinator";
+
+  useLayoutEffect(() => {
+    if (!tabListRef.current) return;
+    const frame = requestAnimationFrame(() => {
+      if (!tabListRef.current) return;
+      moveTabPill(tabListRef.current, tabsReady.current);
+      tabsReady.current = true;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeView, workspace]);
+
+  useEffect(() => {
+    function updateTabPill() {
+      if (tabListRef.current) moveTabPill(tabListRef.current, false);
+    }
+    window.addEventListener("resize", updateTabPill);
+    return () => window.removeEventListener("resize", updateTabPill);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -236,24 +280,22 @@ export default function App() {
             {errorNotice}
             <Button onClick={() => location.reload()}>Retry connection</Button>
           </div>
+        ) : mode === "login" ? (
+          <div className="login-shell">
+            <LoginForm onSubmit={authenticate} busy={busy} error={error} />
+          </div>
         ) : (
           <div className="auth-form">
             <div className="auth-symbol">
               <Layers2 size={26} strokeWidth={1.5} />
             </div>
             <h1>
-              {mode === "setup"
-                ? "A place for your team."
-                : mode === "join"
-                  ? "Your seat is waiting."
-                  : "Welcome back."}
+              {mode === "setup" ? "Create your workspace" : "Join your team"}
             </h1>
             <p className="auth-description">
               {mode === "setup"
-                ? "Create your private workspace. Invite your people."
-                : mode === "join"
-                  ? "Set up your account to join the workspace."
-                  : "Sign in to your private team workspace."}
+                ? "A private workspace for your three-person team."
+                : "Set up your account to join the workspace."}
             </p>
             <form onSubmit={authenticate} className="form-stack">
               {mode === "setup" && (
@@ -268,17 +310,15 @@ export default function App() {
                   />
                 </label>
               )}
-              {mode !== "login" && (
-                <label>
-                  Your name
-                  <Input
-                    name="name"
-                    required
-                    maxLength={80}
-                    autoComplete="name"
-                  />
-                </label>
-              )}
+              <label>
+                Your name
+                <Input
+                  name="name"
+                  required
+                  maxLength={80}
+                  autoComplete="name"
+                />
+              </label>
               {mode !== "join" && (
                 <label>
                   Email
@@ -298,16 +338,12 @@ export default function App() {
                   required
                   minLength={12}
                   maxLength={128}
-                  autoComplete={
-                    mode === "login" ? "current-password" : "new-password"
-                  }
+                  autoComplete="new-password"
                 />
               </label>
-              {mode !== "login" && (
-                <p className="field-help">
-                  Use at least 12 characters. A passphrase works well.
-                </p>
-              )}
+              <p className="field-help">
+                Use at least 12 characters. A passphrase works well.
+              </p>
               {mode === "setup" && (
                 <label>
                   Setup key
@@ -326,19 +362,10 @@ export default function App() {
               {errorNotice}
               <Button type="submit" disabled={busy} className="auth-submit">
                 {busy ? <Loader2 className="spin" /> : null}
-                {mode === "setup"
-                  ? "Create workspace"
-                  : mode === "join"
-                    ? "Join workspace"
-                    : "Sign in"}
+                {mode === "setup" ? "Create workspace" : "Join workspace"}
                 {!busy && <ArrowRight size={16} />}
               </Button>
             </form>
-            {mode === "login" && (
-              <p className="auth-note">
-                New to the team? Ask your coordinator for an invitation.
-              </p>
-            )}
             {mode === "join" && (
               <a className="auth-note" href="/">
                 Already a member? Sign in
@@ -349,13 +376,18 @@ export default function App() {
             </div>
           </div>
         )}
-        <footer className="auth-footer">
-          Good work starts with a connected team.
-        </footer>
       </div>
     );
 
   const seats = 3 - workspace.members.length - invitations.length;
+  const normalizedMemberQuery = memberQuery.trim().toLowerCase();
+  const filteredMembers = workspace.members.filter(
+    (member) =>
+      (roleFilter === "all" || member.role === roleFilter) &&
+      (!normalizedMemberQuery ||
+        member.name.toLowerCase().includes(normalizedMemberQuery) ||
+        member.email.toLowerCase().includes(normalizedMemberQuery)),
+  );
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -364,7 +396,6 @@ export default function App() {
             <Layers2 size={16} />
           </span>
           <strong>{workspace.name}</strong>
-          <ChevronDown size={13} className="muted" />
         </div>
         <div className="sidebar-section">Workspace</div>
         <a className="nav-item active" href="/" aria-current="page">
@@ -372,11 +403,8 @@ export default function App() {
           <span className="nav-count">{workspace.members.length}</span>
         </a>
         <div className="sidebar-bottom">
-          <span className="private-label">
-            <ShieldCheck size={14} /> Private workspace
-          </span>
           <div className="profile">
-            <Avatar name={workspace.current_member.name} />
+            <MemberAvatar name={workspace.current_member.name} />
             <div>
               <strong>{workspace.current_member.name}</strong>
               <span>{coordinator ? "Coordinator" : "Team member"}</span>
@@ -414,9 +442,7 @@ export default function App() {
         <main className="content" id="main-content">
           <div className="page-heading">
             <div>
-              <div className="section-caption">Your workspace</div>
               <h1>Team overview</h1>
-              <p>The people building what comes next.</p>
             </div>
             <div className="heading-actions">
               <Button
@@ -438,10 +464,11 @@ export default function App() {
               >
                 <RefreshCw size={15} className={busy ? "spin" : ""} />
               </Button>
+              <ConnectCodex />
               {coordinator && (
                 <Button
                   size="sm"
-                  disabled={workspace.members.length + invitations.length >= 3}
+                  disabled={workspace.members.length >= 3}
                   onClick={() => {
                     setInviteLink("");
                     setCopied(false);
@@ -456,127 +483,129 @@ export default function App() {
             </div>
           </div>
           {!inviting && errorNotice}
-          <section className="welcome-panel">
-            <div className="welcome-icon">
-              <Users size={23} strokeWidth={1.3} />
-            </div>
-            <div>
-              <h2>
-                {workspace.members.length === 3
-                  ? "Everyone is here."
-                  : "Great work starts with your people."}
-              </h2>
-              <p>
-                {workspace.members.length === 3
-                  ? "Your three-person workspace is ready."
-                  : "Your workspace is ready. Bring your teammates together in one place."}
-              </p>
-            </div>
-            <span className="seat-badge">
-              {workspace.members.length} of 3 joined
-            </span>
-          </section>
-          <section aria-labelledby="members-heading" className="team-section">
-            <div className="section-header">
-              <h2 id="members-heading">
-                Team members <span>{workspace.members.length}</span>
-              </h2>
-              <span>One team. A shared direction.</span>
-            </div>
-            <div className="table-heading">
-              <span>Member</span>
-              <span>Role</span>
-              <span>Status</span>
-            </div>
-            {workspace.members.map((member, index) => (
-              <div className="member-row" key={member.id}>
-                <div className="member-person">
-                  <Avatar name={member.name} index={index} />
-                  <div>
-                    <strong>
-                      {member.name}
-                      {member.id === workspace.current_member.id && (
-                        <span className="you">You</span>
+          <Tabs
+            value={activeView}
+            onValueChange={(value) =>
+              setActiveView(value as "members" | "activity")
+            }
+            className="overview-tabs"
+          >
+            <TabsList ref={tabListRef} className="t-tabs">
+              <span className="t-tabs-pill" aria-hidden="true" />
+              <TabsTrigger value="members" className="t-tab">
+                Members
+              </TabsTrigger>
+              <TabsTrigger value="activity" className="t-tab">
+                Activity
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="members">
+              <section
+                aria-labelledby="members-heading"
+                className="team-section"
+              >
+                <div className="section-header">
+                  <h2 id="members-heading">
+                    Team members <span>{workspace.members.length}</span>
+                  </h2>
+                  <span>{workspace.members.length} of 3 seats filled</span>
+                </div>
+                <div className="table-toolbar">
+                  <label className="table-search">
+                    <Search size={15} aria-hidden="true" />
+                    <span className="sr-only">Search members</span>
+                    <Input
+                      type="search"
+                      value={memberQuery}
+                      onChange={(event) => setMemberQuery(event.target.value)}
+                      placeholder="Search members"
+                    />
+                  </label>
+                  <Select
+                    value={roleFilter}
+                    onValueChange={(value) =>
+                      setRoleFilter(value as "all" | "coordinator" | "member")
+                    }
+                  >
+                    <SelectTrigger aria-label="Filter members by role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All roles</SelectItem>
+                      <SelectItem value="coordinator">Coordinator</SelectItem>
+                      <SelectItem value="member">Member</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="data-table">
+                  <Table aria-label="Team members">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Member</TableHead>
+                        <TableHead>Role</TableHead>
+                        <TableHead>Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredMembers.map((member) => (
+                        <TableRow key={member.id}>
+                          <TableCell>
+                            <div className="member-person">
+                              <MemberAvatar name={member.name} />
+                              <div>
+                                <strong>
+                                  {member.name}
+                                  {member.id ===
+                                    workspace.current_member.id && (
+                                    <span className="you">You</span>
+                                  )}
+                                </strong>
+                                <span>{member.email}</span>
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className={`role-pill role-${member.role}`}
+                            >
+                              {member.role === "coordinator" && (
+                                <ShieldCheck size={11} />
+                              )}
+                              {member.role === "coordinator"
+                                ? "Coordinator"
+                                : "Member"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className="status-pill status-joined"
+                            >
+                              Joined
+                            </Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {filteredMembers.length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={3} className="empty-table-cell">
+                            No members match your search and filter.
+                          </TableCell>
+                        </TableRow>
                       )}
-                    </strong>
-                    <span>{member.email}</span>
-                  </div>
+                    </TableBody>
+                  </Table>
+                  <p className="table-scroll-hint">
+                    Scroll horizontally for role and status
+                  </p>
                 </div>
-                <span className="role">
-                  {member.role === "coordinator" ? (
-                    <>
-                      <ShieldCheck size={13} />
-                      Coordinator
-                    </>
-                  ) : (
-                    "Member"
-                  )}
-                </span>
-                <span className="member-status">
-                  <span />
-                  Joined
-                </span>
-              </div>
-            ))}
-            {invitations.map((invitation) => (
-              <div className="member-row pending-row" key={invitation.id}>
-                <div className="member-person">
-                  <span className="avatar vacant">
-                    <Users size={17} />
-                  </span>
-                  <div>
-                    <strong>{invitation.email}</strong>
-                    <span>
-                      Invitation expires{" "}
-                      {new Date(invitation.expires_at).toLocaleDateString()}
-                    </span>
-                  </div>
-                </div>
-                <span className="role">Member</span>
-                <div className="pending-actions">
-                  <span>Invited</span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Revoke invitation for ${invitation.email}`}
-                    disabled={busy}
-                    onClick={() => revoke(invitation.id)}
-                  >
-                    <X size={14} />
-                  </Button>
-                </div>
-              </div>
-            ))}
-            {Array.from({ length: Math.max(0, seats) }, (_, index) => (
-              <div className="member-row empty-row" key={index}>
-                <div className="member-person">
-                  <span className="avatar vacant">
-                    <Plus size={16} />
-                  </span>
-                  <div>
-                    <strong>Open seat</strong>
-                    <span>A place for your next teammate</span>
-                  </div>
-                </div>
-                <span className="role">—</span>
-                {coordinator ? (
-                  <button
-                    className="text-button"
-                    onClick={() => {
-                      setInviteLink("");
-                      setCopied(false);
-                      setError("");
-                      setInviting(true);
-                    }}
-                  >
-                    Invite member <ArrowRight size={13} />
-                  </button>
-                ) : (
-                  <span className="muted">Available</span>
-                )}
-              </div>
-            ))}
-          </section>
+              </section>
+            </TabsContent>
+            <TabsContent value="activity">
+              <AgentConnections members={workspace.members} />
+            </TabsContent>
+          </Tabs>
           <div className="workspace-footer">
             <span>
               <ShieldCheck size={14} />
@@ -596,9 +625,7 @@ export default function App() {
         <DialogContent className="invite-dialog">
           <DialogHeader>
             <DialogTitle>
-              {inviteLink
-                ? "An invitation, ready to share."
-                : "Bring a teammate in."}
+              {inviteLink ? "Share invitation" : "Invite a teammate"}
             </DialogTitle>
             <DialogDescription>
               {inviteLink
@@ -635,25 +662,68 @@ export default function App() {
               </p>
             </div>
           ) : (
-            <form className="form-stack" onSubmit={createInvitation}>
-              <label>
-                Email address
-                <Input
-                  name="email"
-                  type="email"
-                  placeholder="teammate@company.com"
-                  required
-                  autoFocus
-                />
-              </label>
-              <div className="invite-foot">
-                <span>{Math.max(0, seats)} seats available</span>
-                <Button type="submit" disabled={busy}>
-                  {busy && <Loader2 className="spin" />}Create invitation
-                  <ArrowRight size={15} />
-                </Button>
-              </div>
-            </form>
+            <div className="invite-content">
+              <form className="form-stack" onSubmit={createInvitation}>
+                <label>
+                  Email address
+                  <Input
+                    name="email"
+                    type="email"
+                    placeholder="teammate@company.com"
+                    required
+                    autoFocus
+                  />
+                </label>
+                <div className="invite-foot">
+                  <span>{Math.max(0, seats)} seats available</span>
+                  <Button type="submit" disabled={busy || seats <= 0}>
+                    {busy && <Loader2 className="spin" />}Create invitation
+                    <ArrowRight size={15} />
+                  </Button>
+                </div>
+              </form>
+              {invitations.length > 0 && (
+                <div className="pending-invitations">
+                  <h3>Pending invitations</h3>
+                  <Table aria-label="Pending invitations">
+                    <TableBody>
+                      {invitations.map((invitation) => (
+                        <TableRow key={invitation.id}>
+                          <TableCell>
+                            <strong>{invitation.email}</strong>
+                            <span>
+                              Expires{" "}
+                              {new Date(
+                                invitation.expires_at,
+                              ).toLocaleDateString()}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className="status-pill status-unknown"
+                            >
+                              Pending
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Revoke invitation for ${invitation.email}`}
+                              disabled={busy}
+                              onClick={() => revoke(invitation.id)}
+                            >
+                              <X size={14} />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
           )}
           {errorNotice}
         </DialogContent>

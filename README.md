@@ -1,6 +1,6 @@
 # Team workspace
 
-Private team setup, invitations, and sign-in — the first slice of [issue #2](https://github.com/best2135/15th-floor-survivors/issues/2). Agent execution and Linear/GitHub synchronization belong to later tickets; the interface shows real membership only.
+Private team setup, invitations, and sign-in — the first slice of [issue #2](https://github.com/best2135/15th-floor-survivors/issues/2). The next slice adds a member-scoped Codex MCP connector and reported work-session activity. Task execution and Linear/GitHub synchronization belong to later tickets.
 
 ## Run locally
 
@@ -10,7 +10,7 @@ Install Python 3.12+, uv, Node 22.12+, and Docker Compose. Run commands from the
 2. Start PostgreSQL: `docker compose up -d --wait`.
 3. Install Python dependencies: `uv sync --locked`.
 4. Apply migrations: `uv run alembic upgrade head`.
-5. Start the API: `uv run uvicorn backend.app:app --reload`.
+5. Start the API: `uv run uvicorn backend.app.main:app --reload`.
 6. In another terminal: `cd frontend`, `npm ci`, then `npm run dev`.
 7. Open http://localhost:5173. Create the workspace using your setup key, name, email, and a password of at least 12 characters.
 
@@ -57,3 +57,43 @@ Passwords use Argon2 through pwdlib. Opaque sessions are stored hashed in Postgr
 Self-service password recovery and a managed identity provider are not implemented. Workspace operators must arrange recovery before production use; do not expose a password-reset endpoint without a verified recovery channel. Expired auth records can be removed operationally; automated retention is deferred for this three-person slice.
 
 Read [AGENTS.md](AGENTS.md) for repository rules, [the spec](docs/spec.md) for scope, and [the auth decision](docs/adr/0004-private-workspace-authentication.md) for trade-offs.
+
+## Codex work sessions
+
+Follow [the connection guide](docs/codex-connection.md) to connect an existing client. Credentials stay in the OS credential store; only identity and reported activity appear in the website. Actual Windows verification remains outstanding for ticket #3.
+
+## Project layout
+
+The backend follows the useful boundaries of the FastAPI full-stack template:
+
+```text
+backend/
+  app/
+    main.py              # App assembly and middleware
+    models.py            # SQLModel tables and public schemas
+    api/
+      main.py            # Router assembly
+      deps.py            # Database and authentication dependencies
+      routes/
+        login.py
+        workspace.py
+        invitations.py
+        agents.py
+    core/
+      config.py
+      db.py
+      security.py
+  connector.py           # Local FastMCP 3 connector
+frontend/
+  src/components/ui/     # Installed shadcn component source
+migrations/
+tests/
+```
+
+Python dependencies remain in the root uv project. Routes query SQLModel directly; there is no generic repository or service framework. This borrows structure from the [FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template), not its unrelated integrations or deployment stack.
+
+### shadcn/ui
+
+Button, Input, and Dialog are already installed as source components and used by the app. `components.json` configures the shadcn CLI; Radix and the styling utilities are runtime dependencies. A package named `shadcn` is not needed at runtime.
+
+From `frontend`, the installation command for these components is `npx shadcn@latest add button input dialog`. They do not need reinstalling here. Add further components individually when a screen needs them, and preserve our existing styling rather than overwriting it. Use the installed transitions.dev skill for future motion work.

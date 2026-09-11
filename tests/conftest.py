@@ -2,7 +2,8 @@ import os
 
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL",
-    "postgresql+psycopg://workspace:local-development-only@localhost:54329/workspace_test",
+    "postgresql+psycopg://workspace:"
+    "local-development-only@localhost:54329/workspace_test",
 )
 os.environ["SETUP_KEY"] = "test-setup-key-with-at-least-32-characters"
 os.environ["SECURE_COOKIES"] = "false"
@@ -10,7 +11,7 @@ os.environ["SECURE_COOKIES"] = "false"
 import pytest
 from sqlalchemy import text
 
-from backend.db import engine
+from backend.app.core.db import engine
 
 
 @pytest.fixture(autouse=True)

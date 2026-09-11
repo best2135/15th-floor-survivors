@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from backend.app import app
+from backend.app.main import app
 
 
 def test_coordinator_creates_private_workspace():
@@ -39,7 +39,9 @@ def test_invited_members_join_once_without_coordinator_privileges():
         ).status_code
         == 201
     )
-    invite = coordinator.post("/api/invitations", json={"email": "alice@example.com"})
+    invite = coordinator.post(
+        "/api/invitations", json={"email": "alice@example.com"}
+    )
     assert invite.status_code == 201, invite.text
     alice = TestClient(app, headers={"X-Requested-With": "workspace"})
     join = {
@@ -47,16 +49,34 @@ def test_invited_members_join_once_without_coordinator_privileges():
         "name": "Alice",
         "password": "a secure member password",
     }
-    assert alice.post("/api/join", json={**join, "role": "coordinator"}).status_code == 422
+    assert (
+        alice.post(
+            "/api/join", json={**join, "role": "coordinator"}
+        ).status_code
+        == 422
+    )
     assert alice.post("/api/join", json=join).status_code == 201
-    assert alice.get("/api/workspace").json()["current_member"]["role"] == "member"
-    assert alice.post("/api/invitations", json={"email": "intruder@example.com"}).status_code == 403
+    assert (
+        alice.get("/api/workspace").json()["current_member"]["role"]
+        == "member"
+    )
+    assert (
+        alice.post(
+            "/api/invitations", json={"email": "intruder@example.com"}
+        ).status_code
+        == 403
+    )
     assert alice.post("/api/join", json=join).status_code == 400
     members = coordinator.get("/api/workspace").json()["members"]
     assert [m["name"] for m in members] == ["Drew", "Alice"]
     outsider = TestClient(app, headers={"X-Requested-With": "workspace"})
     assert outsider.get("/api/workspace").status_code == 401
-    assert outsider.post("/api/join", json={**join, "token": "x" * 43}).status_code == 400
+    assert (
+        outsider.post(
+            "/api/join", json={**join, "token": "x" * 43}
+        ).status_code
+        == 400
+    )
 
 
 def test_sign_in_survives_new_app_client_and_logout_revokes_session():
@@ -75,13 +95,15 @@ def test_sign_in_survives_new_app_client_and_logout_revokes_session():
     fresh = TestClient(app, headers={"X-Requested-With": "workspace"})
     assert (
         fresh.post(
-            "/api/login", json={"email": data["email"], "password": "wrong password here"}
+            "/api/login",
+            json={"email": data["email"], "password": "wrong password here"},
         ).status_code
         == 401
     )
     assert (
         fresh.post(
-            "/api/login", json={"email": data["email"], "password": data["password"]}
+            "/api/login",
+            json={"email": data["email"], "password": data["password"]},
         ).status_code
         == 200
     )
@@ -102,20 +124,46 @@ def test_invitation_capacity_revocation_and_csrf():
         "password": "correct horse battery staple",
     }
     assert client.post("/api/setup", json=data).status_code == 201
-    first = client.post("/api/invitations", json={"email": "alice@example.com"}).json()
-    assert client.post("/api/invitations", json={"email": "bob@example.com"}).status_code == 201
-    assert client.post("/api/invitations", json={"email": "eve@example.com"}).status_code == 409
+    first = client.post(
+        "/api/invitations", json={"email": "alice@example.com"}
+    ).json()
+    assert (
+        client.post(
+            "/api/invitations", json={"email": "bob@example.com"}
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/invitations", json={"email": "eve@example.com"}
+        ).status_code
+        == 409
+    )
     assert client.delete("/api/invitations/" + first["id"]).status_code == 204
     assert (
         client.post(
             "/api/join",
-            json={"token": first["token"], "name": "Alice", "password": "a secure member password"},
+            json={
+                "token": first["token"],
+                "name": "Alice",
+                "password": "a secure member password",
+            },
         ).status_code
         == 400
     )
-    assert client.post("/api/invitations", json={"email": "eve@example.com"}).status_code == 201
+    assert (
+        client.post(
+            "/api/invitations", json={"email": "eve@example.com"}
+        ).status_code
+        == 201
+    )
     assert client.get("/api/invitations").status_code == 200
-    assert client.post("/api/logout", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert (
+        client.post(
+            "/api/logout", headers={"Origin": "https://evil.example"}
+        ).status_code
+        == 403
+    )
     client.headers.pop("X-Requested-With")
     assert client.post("/api/logout").status_code == 403
 
@@ -126,13 +174,20 @@ def test_repeated_failed_sign_in_is_throttled():
         assert (
             client.post(
                 "/api/login",
-                json={"email": "nobody@example.com", "password": "not a real password"},
+                json={
+                    "email": "nobody@example.com",
+                    "password": "not a real password",
+                },
             ).status_code
             == 401
         )
     assert (
         client.post(
-            "/api/login", json={"email": "nobody@example.com", "password": "not a real password"}
+            "/api/login",
+            json={
+                "email": "nobody@example.com",
+                "password": "not a real password",
+            },
         ).status_code
         == 429
     )
@@ -150,7 +205,9 @@ def test_invitation_expiry_has_an_explicit_timezone():
             "password": "correct horse battery staple",
         },
     )
-    invitation = client.post("/api/invitations", json={"email": "alice@example.com"}).json()
+    invitation = client.post(
+        "/api/invitations", json={"email": "alice@example.com"}
+    ).json()
     assert invitation["expires_at"].endswith(("Z", "+00:00"))
 
 
@@ -168,13 +225,21 @@ def test_concurrent_invitation_acceptance_is_single_use():
             "password": "correct horse battery staple",
         },
     )
-    token = client.post("/api/invitations", json={"email": "alice@example.com"}).json()["token"]
+    token = client.post(
+        "/api/invitations", json={"email": "alice@example.com"}
+    ).json()["token"]
 
     def accept(_):
-        with TestClient(app, headers={"X-Requested-With": "workspace"}) as person:
+        with TestClient(
+            app, headers={"X-Requested-With": "workspace"}
+        ) as person:
             return person.post(
                 "/api/join",
-                json={"token": token, "name": "Alice", "password": "secure member passphrase"},
+                json={
+                    "token": token,
+                    "name": "Alice",
+                    "password": "secure member passphrase",
+                },
             ).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -201,7 +266,7 @@ def test_membership_and_session_survive_a_separate_server_process():
     )
     code = """import json, os
 from fastapi.testclient import TestClient
-from backend.app import app
+from backend.app.main import app
 with TestClient(app) as client:
     client.cookies.set('workspace_session', os.environ['TEST_SESSION'])
     response = client.get('/api/workspace')
@@ -211,7 +276,10 @@ with TestClient(app) as client:
     result = subprocess.check_output(
         [sys.executable, "-c", code],
         text=True,
-        env={**os.environ, "TEST_SESSION": client.cookies.get("workspace_session")},
+        env={
+            **os.environ,
+            "TEST_SESSION": client.cookies.get("workspace_session"),
+        },
     )
     assert json.loads(result)["members"][0]["email"] == "drew@example.com"
 
@@ -219,7 +287,7 @@ with TestClient(app) as client:
 def test_setup_and_expiry_boundaries(monkeypatch):
     from datetime import timedelta
 
-    import backend.app as api_module
+    from backend.app.api import deps as api_module
 
     client = TestClient(app, headers={"X-Requested-With": "workspace"})
     setup = {
@@ -232,13 +300,22 @@ def test_setup_and_expiry_boundaries(monkeypatch):
     assert client.post("/api/setup", json=setup).status_code == 403
     setup["setup_key"] = "test-setup-key-with-at-least-32-characters"
     assert client.post("/api/setup", json=setup).status_code == 201
-    token = client.post("/api/invitations", json={"email": "alice@example.com"}).json()["token"]
+    token = client.post(
+        "/api/invitations", json={"email": "alice@example.com"}
+    ).json()["token"]
     current = api_module.now()
-    monkeypatch.setattr(api_module, "now", lambda: current + timedelta(days=3))
+    monkeypatch.setattr(
+        "backend.app.api.routes.invitations.now",
+        lambda: current + timedelta(days=3),
+    )
     assert (
         client.post(
             "/api/join",
-            json={"token": token, "name": "Alice", "password": "secure member password"},
+            json={
+                "token": token,
+                "name": "Alice",
+                "password": "secure member password",
+            },
         ).status_code
         == 400
     )

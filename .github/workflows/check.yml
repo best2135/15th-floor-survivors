@@ -36,7 +36,7 @@ jobs:
       - run: uv run pytest
       - run: |
           uv run python - <<'PY'
-          from backend.db import engine
+          from backend.app.core.db import engine
           with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
               connection.exec_driver_sql('CREATE DATABASE workspace_browser_test')
           PY
