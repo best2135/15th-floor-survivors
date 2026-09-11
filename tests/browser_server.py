@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 
 from sqlalchemy import create_engine, text
 
@@ -22,14 +23,16 @@ engine.dispose()
 os.environ.update(
     DATABASE_URL=url,
     SETUP_KEY="browser-test-setup-key-with-32-characters",
+    PROVIDER_ENCRYPTION_KEY="browser-provider-key-with-32-characters",
     SECURE_COOKIES="false",
     ALLOWED_ORIGINS='["http://localhost:5174"]',
 )
 subprocess.run(["uv", "run", "alembic", "upgrade", "head"], check=True)
-subprocess.run(
+os.execv(
+    sys.executable,
     [
-        "uv",
-        "run",
+        sys.executable,
+        "-m",
         "uvicorn",
         "backend.app.main:app",
         "--host",
@@ -37,5 +40,4 @@ subprocess.run(
         "--port",
         "8001",
     ],
-    check=True,
 )

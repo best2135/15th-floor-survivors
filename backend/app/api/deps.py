@@ -41,3 +41,12 @@ def current_agent(request: Request, db: Db) -> AgentCredential:
 
 CurrentMember = Annotated[Member, Depends(current_member)]
 CurrentAgent = Annotated[AgentCredential, Depends(current_agent)]
+
+
+def current_coordinator(member: CurrentMember) -> Member:
+    if member.role != "coordinator":
+        raise HTTPException(403, "Coordinator access required.")
+    return member
+
+
+Coordinator = Annotated[Member, Depends(current_coordinator)]

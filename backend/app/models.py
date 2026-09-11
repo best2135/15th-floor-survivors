@@ -1,15 +1,41 @@
+import re
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
 
-from pydantic import EmailStr, StringConstraints
-from sqlalchemy import CheckConstraint, Column, DateTime
+from pydantic import EmailStr, SecretStr, StringConstraints, model_validator
+from sqlalchemy import CheckConstraint, Column, DateTime, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 from sqlmodel._compat import SQLModelConfig
 
 Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
 ]
+PlanKey = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=50,
+        pattern=r"^[a-z0-9][a-z0-9-]*$",
+    ),
+]
+Description = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=5000),
+]
+Detail = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=1000),
+]
+CREDENTIAL_PATTERN = re.compile(
+    r"(?i)(?:api[_ -]?key|access[_ -]?token|password|secret)"
+    r"\s*[:=]\s*\S{8,}|\b(?:lin_api_|sk-|gh[pousr]_)"
+    r"[a-z0-9_-]{12,}|authorization\s*:\s*(?:bearer|basic)\s+\S+|"
+    r"\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[a-z0-9-]{10,}|"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
+)
 
 
 def now() -> datetime:
@@ -84,6 +110,116 @@ class WorkSession(SQLModel, table=True):
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
+
+
+class LinearConnection(SQLModel, table=True):
+    workspace_id: int = Field(primary_key=True, foreign_key="workspace.id")
+    team_id: str
+    team_name: str
+    api_key_ciphertext: str
+    connected_by_id: UUID = Field(foreign_key="member.id")
+    connected_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class LinearMemberMapping(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("workspace_id", "linear_user_id"),)
+    member_id: UUID = Field(primary_key=True, foreign_key="member.id")
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    linear_user_id: str
+    linear_name: str
+    linear_email: str
+
+
+class PlanProposal(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("status IN ('draft', 'approved')"),
+        CheckConstraint("revision > 0"),
+        CheckConstraint("approved_revision IS NULL OR approved_revision > 0"),
+        CheckConstraint(
+            "sync_state IN "
+            "('not_started', 'pending', 'syncing', 'synced', "
+            "'failed', 'uncertain')"
+        ),
+        UniqueConstraint("workspace_id", "submission_key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    submission_key: str
+    title: str
+    status: str = "draft"
+    revision: int = 1
+    approved_revision: int | None = None
+    submitted_by_id: UUID = Field(foreign_key="member.id")
+    approved_by_id: UUID | None = Field(default=None, foreign_key="member.id")
+    sync_state: str = "not_started"
+    sync_error: str | None = None
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    approved_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
+class PlanItem(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("position >= 0"),
+        UniqueConstraint("proposal_id", "key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    proposal_id: UUID = Field(foreign_key="planproposal.id", index=True)
+    key: str
+    position: int
+    title: str
+    description: str
+    acceptance_criteria: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    suggested_owner_member_id: UUID = Field(foreign_key="member.id")
+    owner_rationale: str
+    context: str
+    contracts: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    dependencies: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    linear_issue_id: str | None = Field(default=None, unique=True)
+    linear_identifier: str | None = None
+    linear_url: str | None = None
+
+
+class SyncOperation(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("attempts >= 0"),
+        CheckConstraint(
+            "state IN "
+            "('pending', 'running', 'succeeded', 'failed', 'uncertain')"
+        ),
+    )
+    plan_item_id: UUID = Field(
+        primary_key=True,
+        foreign_key="planitem.id",
+    )
+    state: str = "pending"
+    attempts: int = 0
+    started_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    completed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    last_error: str | None = None
 
 
 class Credentials(SQLModel):
@@ -161,3 +297,172 @@ class ActivityInput(SQLModel):
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=280),
     ]
+
+
+class LinearAPIKeyInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    api_key: SecretStr = Field(min_length=20, max_length=256)
+
+
+class LinearUserView(SQLModel):
+    id: str
+    name: str
+    email: str
+
+
+class LinearTeamView(SQLModel):
+    id: str
+    name: str
+    members: list[LinearUserView]
+
+
+class LinearInspectionView(SQLModel):
+    teams: list[LinearTeamView]
+
+
+class LinearMappingInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    member_id: UUID
+    linear_user_id: Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class LinearConnectionInput(LinearAPIKeyInput):
+    team_id: Annotated[str, Field(min_length=1, max_length=80)]
+    mappings: list[LinearMappingInput] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def unique_mappings(self) -> Self:
+        member_ids = [mapping.member_id for mapping in self.mappings]
+        linear_ids = [mapping.linear_user_id for mapping in self.mappings]
+        if len(member_ids) != len(set(member_ids)) or len(linear_ids) != len(
+            set(linear_ids)
+        ):
+            raise ValueError(
+                "Each member and Linear user must be mapped once."
+            )
+        return self
+
+
+class LinearTeamIdentity(SQLModel):
+    id: str
+    name: str
+
+
+class LinearMappingView(SQLModel):
+    member_id: UUID
+    linear_user_id: str
+    linear_name: str
+    linear_email: str
+
+
+class LinearConnectionView(SQLModel):
+    connected: bool
+    team: LinearTeamIdentity | None = None
+    mappings: list[LinearMappingView] = Field(default_factory=list)
+
+
+class PlanItemInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    key: PlanKey
+    title: Name
+    description: Description
+    acceptance_criteria: list[Detail] = Field(min_length=1, max_length=20)
+    suggested_owner_member_id: UUID
+    owner_rationale: Detail
+    context: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=5000),
+    ] = ""
+    contracts: list[Detail] = Field(default_factory=list, max_length=20)
+    dependencies: list[PlanKey] = Field(default_factory=list, max_length=20)
+
+
+class PlanContent(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    title: Name
+    tasks: list[PlanItemInput] = Field(min_length=1, max_length=30)
+
+    @model_validator(mode="after")
+    def valid_dependencies(self) -> Self:
+        keys = [task.key for task in self.tasks]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Task keys must be unique within a proposal.")
+        key_set = set(keys)
+        graph = {task.key: set(task.dependencies) for task in self.tasks}
+        if any(
+            dependency not in key_set or dependency == key
+            for key, dependencies in graph.items()
+            for dependency in dependencies
+        ):
+            raise ValueError(
+                "Dependencies must reference another proposal task."
+            )
+        remaining = dict(graph)
+        while remaining:
+            ready = [
+                key
+                for key, dependencies in remaining.items()
+                if dependencies.isdisjoint(remaining)
+            ]
+            if not ready:
+                raise ValueError("Task dependencies must not contain a cycle.")
+            for key in ready:
+                del remaining[key]
+        content = [self.title]
+        for task in self.tasks:
+            content.extend(
+                [
+                    task.title,
+                    task.description,
+                    task.owner_rationale,
+                    task.context,
+                    *task.acceptance_criteria,
+                    *task.contracts,
+                ]
+            )
+        if any(CREDENTIAL_PATTERN.search(value) for value in content):
+            raise ValueError("Plan content must not include credentials.")
+        return self
+
+
+class PlanSubmission(PlanContent):
+    submission_key: PlanKey
+
+
+class PlanEdit(PlanContent):
+    revision: int = Field(ge=1)
+
+
+class PlanItemView(SQLModel):
+    id: UUID
+    key: str
+    position: int
+    title: str
+    description: str
+    acceptance_criteria: list[str]
+    suggested_owner_member_id: UUID
+    owner_rationale: str
+    context: str
+    contracts: list[str]
+    dependencies: list[str]
+    linear_issue_id: str | None
+    linear_identifier: str | None
+    linear_url: str | None
+
+
+class PlanView(SQLModel):
+    id: UUID
+    title: str
+    status: Literal["draft", "approved"]
+    revision: int
+    approved_revision: int | None
+    sync_state: Literal[
+        "not_started",
+        "pending",
+        "syncing",
+        "synced",
+        "failed",
+        "uncertain",
+    ]
+    sync_error: str | None
+    tasks: list[PlanItemView]

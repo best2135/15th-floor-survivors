@@ -48,6 +48,7 @@ def build_mcp(server: str, token: str) -> FastMCP:
         instructions=(
             "Use check_connection when the user starts a work session. "
             "Use report_activity for meaningful, concise status updates. "
+            "The coordinator's agent may use submit_plan to create a draft. "
             "Exclude credentials, source code and full conversations. "
             "Reports do not prove ongoing execution. No background loop."
         ),
@@ -108,6 +109,22 @@ def build_mcp(server: str, token: str) -> FastMCP:
         return await request(
             f"/api/agent/work-sessions/{session_id}/activity",
             {"summary": summary},
+        )
+
+    @mcp.tool()
+    async def submit_plan(
+        submission_key: str,
+        title: str,
+        tasks: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Submit a draft for coordinator review without approving it."""
+        return await request(
+            "/api/agent/plans",
+            {
+                "submission_key": submission_key,
+                "title": title,
+                "tasks": tasks,
+            },
         )
 
     return mcp

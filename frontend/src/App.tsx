@@ -8,6 +8,7 @@ import {
 import {
   ArrowRight,
   Check,
+  ClipboardCheck,
   Copy,
   Layers2,
   Loader2,
@@ -52,6 +53,7 @@ import {
 import { api } from "@/lib/api";
 import { LoginForm } from "@/components/login-form";
 import AgentConnections, { ConnectCodex } from "@/components/AgentConnections";
+import { PlanReview } from "@/components/PlanReview";
 
 type Member = {
   id: string;
@@ -109,6 +111,7 @@ export default function App() {
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [inviteLink, setInviteLink] = useState("");
   const [copied, setCopied] = useState(false);
+  const [page, setPage] = useState<"team" | "plans">("team");
   const [activeView, setActiveView] = useState<"members" | "activity">(
     "members",
   );
@@ -398,10 +401,23 @@ export default function App() {
           <strong>{workspace.name}</strong>
         </div>
         <div className="sidebar-section">Workspace</div>
-        <a className="nav-item active" href="/" aria-current="page">
+        <Button
+          variant="ghost"
+          className={`nav-item nav-team ${page === "team" ? "active" : ""}`}
+          aria-current={page === "team" ? "page" : undefined}
+          onClick={() => setPage("team")}
+        >
           <Users size={16} /> Team overview
           <span className="nav-count">{workspace.members.length}</span>
-        </a>
+        </Button>
+        <Button
+          variant="ghost"
+          className={`nav-item nav-plans ${page === "plans" ? "active" : ""}`}
+          aria-current={page === "plans" ? "page" : undefined}
+          onClick={() => setPage("plans")}
+        >
+          <ClipboardCheck size={16} /> Plan review
+        </Button>
         <div className="sidebar-bottom">
           <div className="profile">
             <MemberAvatar name={workspace.current_member.name} />
@@ -416,10 +432,14 @@ export default function App() {
       <div className="main-shell">
         <header className="topbar">
           <div className="breadcrumb">
-            <Users size={15} />
+            {page === "team" ? (
+              <Users size={15} />
+            ) : (
+              <ClipboardCheck size={15} />
+            )}
             <span>Workspace</span>
             <span className="slash">/</span>
-            <strong>Team overview</strong>
+            <strong>{page === "team" ? "Team overview" : "Plan review"}</strong>
           </div>
           <Button
             variant="ghost"
@@ -440,179 +460,197 @@ export default function App() {
           </Button>
         </header>
         <main className="content" id="main-content">
-          <div className="page-heading">
-            <div>
-              <h1>Team overview</h1>
-            </div>
-            <div className="heading-actions">
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Refresh team"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError("");
-                  try {
-                    await refresh();
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <RefreshCw size={15} className={busy ? "spin" : ""} />
-              </Button>
-              <ConnectCodex />
-              {coordinator && (
-                <Button
-                  size="sm"
-                  disabled={workspace.members.length >= 3}
-                  onClick={() => {
-                    setInviteLink("");
-                    setCopied(false);
-                    setError("");
-                    setInviting(true);
-                  }}
-                >
-                  <Plus size={15} />
-                  Invite member
-                </Button>
-              )}
-            </div>
-          </div>
-          {!inviting && errorNotice}
-          <Tabs
-            value={activeView}
-            onValueChange={(value) =>
-              setActiveView(value as "members" | "activity")
-            }
-            className="overview-tabs"
-          >
-            <TabsList ref={tabListRef} className="t-tabs">
-              <span className="t-tabs-pill" aria-hidden="true" />
-              <TabsTrigger value="members" className="t-tab">
-                Members
-              </TabsTrigger>
-              <TabsTrigger value="activity" className="t-tab">
-                Activity
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="members">
-              <section
-                aria-labelledby="members-heading"
-                className="team-section"
-              >
-                <div className="section-header">
-                  <h2 id="members-heading">
-                    Team members <span>{workspace.members.length}</span>
-                  </h2>
-                  <span>{workspace.members.length} of 3 seats filled</span>
+          {page === "team" ? (
+            <>
+              <div className="page-heading">
+                <div>
+                  <h1>Team overview</h1>
                 </div>
-                <div className="table-toolbar">
-                  <label className="table-search">
-                    <Search size={15} aria-hidden="true" />
-                    <span className="sr-only">Search members</span>
-                    <Input
-                      type="search"
-                      value={memberQuery}
-                      onChange={(event) => setMemberQuery(event.target.value)}
-                      placeholder="Search members"
-                    />
-                  </label>
-                  <Select
-                    value={roleFilter}
-                    onValueChange={(value) =>
-                      setRoleFilter(value as "all" | "coordinator" | "member")
-                    }
+                <div className="heading-actions">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Refresh team"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError("");
+                      try {
+                        await refresh();
+                      } catch (e) {
+                        setError((e as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
                   >
-                    <SelectTrigger aria-label="Filter members by role">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All roles</SelectItem>
-                      <SelectItem value="coordinator">Coordinator</SelectItem>
-                      <SelectItem value="member">Member</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    <RefreshCw size={15} className={busy ? "spin" : ""} />
+                  </Button>
+                  <ConnectCodex />
+                  {coordinator && (
+                    <Button
+                      size="sm"
+                      disabled={workspace.members.length >= 3}
+                      onClick={() => {
+                        setInviteLink("");
+                        setCopied(false);
+                        setError("");
+                        setInviting(true);
+                      }}
+                    >
+                      <Plus size={15} />
+                      Invite member
+                    </Button>
+                  )}
                 </div>
-                <div className="data-table">
-                  <Table aria-label="Team members">
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Member</TableHead>
-                        <TableHead>Role</TableHead>
-                        <TableHead>Status</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredMembers.map((member) => (
-                        <TableRow key={member.id}>
-                          <TableCell>
-                            <div className="member-person">
-                              <MemberAvatar name={member.name} />
-                              <div>
-                                <strong>
-                                  {member.name}
-                                  {member.id ===
-                                    workspace.current_member.id && (
-                                    <span className="you">You</span>
+              </div>
+              {!inviting && errorNotice}
+              <Tabs
+                value={activeView}
+                onValueChange={(value) =>
+                  setActiveView(value as "members" | "activity")
+                }
+                className="overview-tabs"
+              >
+                <TabsList ref={tabListRef} className="t-tabs">
+                  <span className="t-tabs-pill" aria-hidden="true" />
+                  <TabsTrigger value="members" className="t-tab">
+                    Members
+                  </TabsTrigger>
+                  <TabsTrigger value="activity" className="t-tab">
+                    Activity
+                  </TabsTrigger>
+                </TabsList>
+                <TabsContent value="members">
+                  <section
+                    aria-labelledby="members-heading"
+                    className="team-section"
+                  >
+                    <div className="section-header">
+                      <h2 id="members-heading">
+                        Team members <span>{workspace.members.length}</span>
+                      </h2>
+                      <span>{workspace.members.length} of 3 seats filled</span>
+                    </div>
+                    <div className="table-toolbar">
+                      <label className="table-search">
+                        <Search size={15} aria-hidden="true" />
+                        <span className="sr-only">Search members</span>
+                        <Input
+                          type="search"
+                          value={memberQuery}
+                          onChange={(event) =>
+                            setMemberQuery(event.target.value)
+                          }
+                          placeholder="Search members"
+                        />
+                      </label>
+                      <Select
+                        value={roleFilter}
+                        onValueChange={(value) =>
+                          setRoleFilter(
+                            value as "all" | "coordinator" | "member",
+                          )
+                        }
+                      >
+                        <SelectTrigger aria-label="Filter members by role">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">All roles</SelectItem>
+                          <SelectItem value="coordinator">
+                            Coordinator
+                          </SelectItem>
+                          <SelectItem value="member">Member</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="data-table">
+                      <Table aria-label="Team members">
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Member</TableHead>
+                            <TableHead>Role</TableHead>
+                            <TableHead>Status</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {filteredMembers.map((member) => (
+                            <TableRow key={member.id}>
+                              <TableCell>
+                                <div className="member-person">
+                                  <MemberAvatar name={member.name} />
+                                  <div>
+                                    <strong>
+                                      {member.name}
+                                      {member.id ===
+                                        workspace.current_member.id && (
+                                        <span className="you">You</span>
+                                      )}
+                                    </strong>
+                                    <span>{member.email}</span>
+                                  </div>
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant="outline"
+                                  className={`role-pill role-${member.role}`}
+                                >
+                                  {member.role === "coordinator" && (
+                                    <ShieldCheck size={11} />
                                   )}
-                                </strong>
-                                <span>{member.email}</span>
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant="outline"
-                              className={`role-pill role-${member.role}`}
-                            >
-                              {member.role === "coordinator" && (
-                                <ShieldCheck size={11} />
-                              )}
-                              {member.role === "coordinator"
-                                ? "Coordinator"
-                                : "Member"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant="outline"
-                              className="status-pill status-joined"
-                            >
-                              Joined
-                            </Badge>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {filteredMembers.length === 0 && (
-                        <TableRow>
-                          <TableCell colSpan={3} className="empty-table-cell">
-                            No members match your search and filter.
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                  <p className="table-scroll-hint">
-                    Scroll horizontally for role and status
-                  </p>
-                </div>
-              </section>
-            </TabsContent>
-            <TabsContent value="activity">
-              <AgentConnections members={workspace.members} />
-            </TabsContent>
-          </Tabs>
-          <div className="workspace-footer">
-            <span>
-              <ShieldCheck size={14} />
-              Only invited people can join this workspace.
-            </span>
-            <span>3 seats · Private workspace</span>
-          </div>
+                                  {member.role === "coordinator"
+                                    ? "Coordinator"
+                                    : "Member"}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant="outline"
+                                  className="status-pill status-joined"
+                                >
+                                  Joined
+                                </Badge>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                          {filteredMembers.length === 0 && (
+                            <TableRow>
+                              <TableCell
+                                colSpan={3}
+                                className="empty-table-cell"
+                              >
+                                No members match your search and filter.
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </TableBody>
+                      </Table>
+                      <p className="table-scroll-hint">
+                        Scroll horizontally for role and status
+                      </p>
+                    </div>
+                  </section>
+                </TabsContent>
+                <TabsContent value="activity">
+                  <AgentConnections members={workspace.members} />
+                </TabsContent>
+              </Tabs>
+              <div className="workspace-footer">
+                <span>
+                  <ShieldCheck size={14} />
+                  Only invited people can join this workspace.
+                </span>
+                <span>3 seats · Private workspace</span>
+              </div>
+            </>
+          ) : (
+            <PlanReview
+              members={workspace.members}
+              coordinator={Boolean(coordinator)}
+            />
+          )}
         </main>
       </div>
       <Dialog

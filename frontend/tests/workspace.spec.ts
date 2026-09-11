@@ -187,3 +187,162 @@ test("agent reports are visible and revoked access becomes unknown", async ({
     fullPage: true,
   });
 });
+
+test("coordinator connects Linear, edits a plan, and approves it", async ({
+  page,
+}) => {
+  const setup = await page.request.post("/api/setup", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      setup_key: "browser-test-setup-key-with-32-characters",
+      workspace_name: "15th Floor",
+      name: "Drew",
+      email: "drew@example.com",
+      password: "correct horse battery staple",
+    },
+  });
+  if (setup.status() === 409) {
+    const login = await page.request.post("/api/login", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        email: "drew@example.com",
+        password: "correct horse battery staple",
+      },
+    });
+    expect(login.status()).toBe(200);
+  } else {
+    expect(setup.status()).toBe(201);
+  }
+  await page.goto("/");
+  const workspace = await page.request.get("/api/workspace");
+  const members = (await workspace.json()).members;
+  let connected = false;
+  let plan = {
+    id: "c2c3d627-f10c-43a0-93c6-8d1f7f2fe579",
+    title: "Settings redesign",
+    status: "draft",
+    revision: 1,
+    approved_revision: null as number | null,
+    sync_state: "not_started",
+    sync_error: null,
+    tasks: [
+      {
+        id: "b859a25e-89a4-42eb-bb76-3aa96e6ec7dd",
+        key: "settings-ui",
+        position: 0,
+        title: "Build settings view",
+        description: "Create the settings form.",
+        acceptance_criteria: ["Keyboard editing works."],
+        suggested_owner_member_id: members[0].id,
+        owner_rationale: "Owns the frontend flow.",
+        context: "Reuse the existing shadcn controls.",
+        contracts: [],
+        dependencies: [],
+        linear_identifier: null as string | null,
+        linear_url: null as string | null,
+      },
+    ],
+  };
+
+  await page.route("**/api/linear/inspect", (route) =>
+    route.fulfill({
+      json: {
+        teams: [
+          {
+            id: "linear-team-1",
+            name: "Product",
+            members: members.map(
+              (member: { id: string; name: string; email: string }) => ({
+                id: `linear-${member.id}`,
+                name: member.name,
+                email: member.email,
+              }),
+            ),
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/linear/connection", (route) => {
+    if (route.request().method() === "POST") connected = true;
+    return route.fulfill({
+      json: connected
+        ? {
+            connected: true,
+            team: { id: "linear-team-1", name: "Product" },
+            mappings: members.map(
+              (member: { id: string; name: string; email: string }) => ({
+                member_id: member.id,
+                linear_user_id: `linear-${member.id}`,
+                linear_name: member.name,
+                linear_email: member.email,
+              }),
+            ),
+          }
+        : { connected: false, team: null, mappings: [] },
+    });
+  });
+  await page.route("**/api/plans", (route) => route.fulfill({ json: [plan] }));
+  await page.route("**/api/plans/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "PATCH") {
+      const update = request.postDataJSON();
+      plan = {
+        ...plan,
+        title: update.title,
+        revision: plan.revision + 1,
+        tasks: plan.tasks.map((task, index) => ({
+          ...task,
+          ...update.tasks[index],
+        })),
+      };
+    } else if (request.url().endsWith("/approve")) {
+      plan = {
+        ...plan,
+        status: "approved",
+        approved_revision: plan.revision,
+        sync_state: "synced",
+        tasks: plan.tasks.map((task) => ({
+          ...task,
+          linear_identifier: "PRO-42",
+          linear_url: "https://linear.app/product/issue/PRO-42",
+        })),
+      };
+    }
+    await route.fulfill({ json: plan });
+  });
+
+  await page.getByRole("button", { name: "Plan review" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Plan review" }),
+  ).toBeVisible();
+  await page.getByLabel("Linear API key").fill("lin_api_browser_test_key_123");
+  await page.getByRole("button", { name: "Load Linear workspace" }).click();
+  await page.getByRole("button", { name: "Connect selected team" }).click();
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  await page.getByLabel("Task title").fill("Build polished settings view");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Approve and publish" }).click();
+  await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+  await expect(page.getByText("PRO-42", { exact: true })).toBeVisible();
+  await page
+    .getByRole("heading", { name: "Plan review" })
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: test.info().outputPath("plan-review.png"),
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("heading", { name: "Plan review" })
+    .scrollIntoViewIfNeeded();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: test.info().outputPath("plan-review-mobile.png"),
+    fullPage: true,
+  });
+});

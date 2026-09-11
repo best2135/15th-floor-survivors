@@ -1,0 +1,204 @@
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from backend.app.models import PlanItem
+
+LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql"
+
+
+class LinearAPIError(Exception):
+    pass
+
+
+class LinearUncertainError(LinearAPIError):
+    pass
+
+
+def graphql(
+    api_key: str,
+    query: str,
+    variables: dict[str, Any] | None = None,
+    *,
+    mutation: bool = False,
+) -> dict[str, Any]:
+    error_type = LinearUncertainError if mutation else LinearAPIError
+    try:
+        response = httpx.post(
+            LINEAR_GRAPHQL_URL,
+            headers={
+                "Authorization": api_key,
+                "Content-Type": "application/json",
+            },
+            json={"query": query, "variables": variables or {}},
+            timeout=15,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise error_type("Linear could not confirm the request.") from None
+    if not isinstance(payload, dict):
+        raise error_type("Linear returned an invalid response.")
+    if payload.get("errors"):
+        raise error_type("Linear rejected or could not confirm the request.")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise error_type("Linear returned an invalid response.")
+    return data
+
+
+def required_strings(
+    value: Any,
+    names: tuple[str, ...],
+    error_type: type[LinearAPIError],
+) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise error_type("Linear returned invalid data.")
+    fields = {name: value.get(name) for name in names}
+    if not all(isinstance(value, str) and value for value in fields.values()):
+        raise error_type("Linear returned invalid data.")
+    return fields
+
+
+def issue_fields(
+    issue: Any, error_type: type[LinearAPIError]
+) -> dict[str, str]:
+    fields = required_strings(
+        issue,
+        ("id", "identifier", "url"),
+        error_type,
+    )
+    url = urlsplit(fields["url"])
+    if url.scheme != "https" or url.hostname != "linear.app":
+        raise error_type("Linear returned an invalid issue URL.")
+    return fields
+
+
+def inspect_workspace(api_key: str) -> dict[str, Any]:
+    data = graphql(
+        api_key,
+        """
+        query WorkspaceTeams {
+          teams {
+            nodes {
+              id
+              name
+              members {
+                nodes { id name email }
+              }
+            }
+          }
+        }
+        """,
+    )
+    team_data = data.get("teams")
+    teams = team_data.get("nodes") if isinstance(team_data, dict) else None
+    if not isinstance(teams, list):
+        raise LinearAPIError("Linear returned invalid team data.")
+    result = []
+    for team in teams:
+        if not isinstance(team, dict):
+            raise LinearAPIError("Linear returned invalid team data.")
+        members_data = team.get("members")
+        members = (
+            members_data.get("nodes")
+            if isinstance(members_data, dict)
+            else None
+        )
+        if not isinstance(members, list):
+            raise LinearAPIError("Linear returned invalid member data.")
+        clean_members = []
+        for member in members:
+            clean_members.append(
+                required_strings(
+                    member,
+                    ("id", "name", "email"),
+                    LinearAPIError,
+                )
+            )
+        clean_team = required_strings(
+            team,
+            ("id", "name"),
+            LinearAPIError,
+        )
+        result.append({**clean_team, "members": clean_members})
+    return {"teams": result}
+
+
+def issue_description(item: PlanItem, marker: str) -> str:
+    sections = [item.description]
+    if item.acceptance_criteria:
+        criteria = "\n".join(
+            f"- {criterion}" for criterion in item.acceptance_criteria
+        )
+        sections.append(f"## Acceptance criteria\n{criteria}")
+    sections.append(f"<!-- team-workspace:{marker} -->")
+    return "\n\n".join(sections)
+
+
+def create_issue(
+    api_key: str,
+    team_id: str,
+    item: PlanItem,
+    assignee_id: str,
+    marker: str,
+) -> dict[str, str]:
+    data = graphql(
+        api_key,
+        """
+        mutation CreateIssue($input: IssueCreateInput!) {
+          issueCreate(input: $input) {
+            success
+            issue { id identifier url }
+          }
+        }
+        """,
+        {
+            "input": {
+                "teamId": team_id,
+                "title": item.title,
+                "description": issue_description(item, marker),
+                "assigneeId": assignee_id,
+            }
+        },
+        mutation=True,
+    )
+    result = data.get("issueCreate")
+    if not isinstance(result, dict):
+        raise LinearUncertainError("Linear did not confirm issue creation.")
+    issue = result.get("issue")
+    if not result.get("success") or not issue:
+        raise LinearUncertainError("Linear did not confirm issue creation.")
+    return issue_fields(issue, LinearUncertainError)
+
+
+def find_issue(
+    api_key: str, team_id: str, marker: str
+) -> dict[str, str] | None:
+    data = graphql(
+        api_key,
+        """
+        query FindIssue($teamId: ID!, $marker: String!) {
+          issues(
+            first: 2
+            filter: {
+              team: { id: { eq: $teamId } }
+              description: { contains: $marker }
+            }
+          ) {
+            nodes { id identifier url }
+          }
+        }
+        """,
+        {"teamId": team_id, "marker": marker},
+    )
+    issues_data = data.get("issues")
+    issues = (
+        issues_data.get("nodes") if isinstance(issues_data, dict) else None
+    )
+    if not isinstance(issues, list):
+        raise LinearAPIError("Linear returned invalid issue data.")
+    if len(issues) > 1:
+        raise LinearAPIError("Multiple Linear issues match this plan item.")
+    return issue_fields(issues[0], LinearAPIError) if issues else None
