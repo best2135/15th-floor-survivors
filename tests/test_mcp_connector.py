@@ -11,12 +11,12 @@ from uuid import uuid4
 import httpx
 import pytest
 import uvicorn
-from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from backend import connector
 from backend.app.main import app
+from tests.scenarios import setup_coordinator
 
 
 def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
@@ -24,21 +24,9 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
     from backend.app import review_handoffs as reviews
     from backend.app.api.routes import claims, github, plans
 
-    human = TestClient(app, headers={"X-Requested-With": "workspace"})
-    assert (
-        human.post(
-            "/api/setup",
-            json={
-                "setup_key": "test-setup-key-with-at-least-32-characters",
-                "workspace_name": "15th Floor",
-                "name": "Drew",
-                "email": "drew@example.com",
-                "password": "correct horse battery staple",
-            },
-        ).status_code
-        == 201
-    )
-    member = human.get("/api/workspace").json()["current_member"]
+    workspace = setup_coordinator()
+    human = workspace.coordinator
+    member = workspace.member
     monkeypatch.setattr(
         plans,
         "inspect_workspace",

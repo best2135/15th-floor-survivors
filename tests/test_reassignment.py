@@ -6,14 +6,18 @@ from fastapi.testclient import TestClient
 
 from backend.app.core.db import engine
 from backend.app.main import app
-from tests.test_reports import ready_claims
+from tests.scenarios import ready_claims
 
 
 def test_reconnect_and_retry_safe_reassignment(monkeypatch):
     from backend.app.api.routes import claims as claim_routes
     from backend.app.api.routes import plans, reassignments, reports
 
-    human, alice, agents, claimed = ready_claims(monkeypatch)
+    scenario = ready_claims(monkeypatch)
+    human = scenario.coordinator
+    alice = scenario.teammate
+    agents = scenario.agents
+    claimed = scenario.claims
     blocker = agents["Drew"].post(
         f"/api/agent/claims/{claimed['Drew']['id']}/reports",
         json={
