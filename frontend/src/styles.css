@@ -469,11 +469,18 @@ h1 {
 }
 .team-section [data-slot="table-head"]:nth-child(2),
 .team-section [data-slot="table-cell"]:nth-child(2) {
-  width: 165px;
+  width: 150px;
 }
 .team-section [data-slot="table-head"]:last-child,
 .team-section [data-slot="table-cell"]:last-child {
-  width: 135px;
+  width: 120px;
+}
+.team-section [data-slot="table"] {
+  min-width: 760px;
+}
+.team-section [data-slot="table-head"]:nth-child(3),
+.team-section [data-slot="table-cell"]:nth-child(3) {
+  width: 310px;
 }
 .member-person {
   display: flex;
@@ -927,6 +934,115 @@ h1 {
 .login-shell {
   width: min(384px, calc(100% - 40px));
   margin: clamp(30px, 10vh, 100px) auto 60px;
+}
+
+.task-link {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.task-link > span {
+  flex-shrink: 0;
+  color: var(--blue-text);
+  font-size: 13px;
+}
+.session-activity .task-link {
+  margin-bottom: 7px;
+}
+.session-activity time {
+  display: block;
+  margin-top: 4px;
+}
+.context-link {
+  align-items: flex-start;
+  flex-direction: column;
+  height: auto;
+  padding: 0;
+}
+.context-link > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.task-dialog {
+  max-width: 760px;
+  max-height: 85vh;
+  overflow-y: auto;
+  background: var(--panel);
+}
+.task-dialog [data-slot="dialog-title"] {
+  font-size: 20px;
+  font-weight: 550;
+}
+.task-dialog [data-slot="dialog-description"] {
+  color: var(--muted);
+  font-size: 13px;
+}
+.task-dialog-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 28px;
+}
+.task-detail-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.task-detail-meta > span,
+.task-detail-meta > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.task-detail-meta > a {
+  margin-left: auto;
+  color: var(--blue-text);
+}
+.context-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px 28px;
+}
+.context-section h3 {
+  margin: 0 0 9px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.context-section p,
+.context-section li {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.context-section ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.approved-spec strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.approved-spec p {
+  color: var(--muted);
+}
+@media (max-width: 720px) {
+  .context-grid {
+    grid-template-columns: 1fr;
+  }
+  .task-detail-meta > a {
+    width: 100%;
+    margin-left: 0;
+  }
 }
 
 .plan-page {

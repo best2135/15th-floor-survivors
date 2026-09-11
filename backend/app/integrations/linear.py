@@ -202,3 +202,29 @@ def find_issue(
     if len(issues) > 1:
         raise LinearAPIError("Multiple Linear issues match this plan item.")
     return issue_fields(issues[0], LinearAPIError) if issues else None
+
+
+def issue_owner(api_key: str, issue_id: str) -> dict[str, str | None]:
+    data = graphql(
+        api_key,
+        """
+        query IssueOwner($issueId: String!) {
+          issue(id: $issueId) {
+            assignee { id }
+            team { id }
+          }
+        }
+        """,
+        {"issueId": issue_id},
+    )
+    issue = data.get("issue")
+    if not isinstance(issue, dict):
+        raise LinearAPIError("Linear returned invalid issue ownership.")
+    team = issue.get("team")
+    assignee = issue.get("assignee")
+    if not isinstance(team, dict) or not isinstance(team.get("id"), str):
+        raise LinearAPIError("Linear returned invalid issue ownership.")
+    assignee_id = assignee.get("id") if isinstance(assignee, dict) else None
+    if assignee_id is not None and not isinstance(assignee_id, str):
+        raise LinearAPIError("Linear returned invalid issue ownership.")
+    return {"team_id": team["id"], "assignee_id": assignee_id}

@@ -68,3 +68,24 @@ def test_linear_issue_description_excludes_internal_context():
     assert "Keyboard editing works." in description
     assert "Internal workspace context." not in description
     assert "Internal contract." not in description
+
+
+def test_linear_issue_owner_validates_provider_shape(monkeypatch):
+    monkeypatch.setattr(
+        linear.httpx,
+        "post",
+        lambda *args, **kwargs: response(
+            {
+                "data": {
+                    "issue": {
+                        "team": {"id": "linear-team-1"},
+                        "assignee": {"id": "linear-drew"},
+                    }
+                }
+            }
+        ),
+    )
+    assert linear.issue_owner("lin_api_test_key", "linear-issue-1") == {
+        "team_id": "linear-team-1",
+        "assignee_id": "linear-drew",
+    }

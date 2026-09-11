@@ -26,6 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
+import type { ClaimSummary } from "@/components/TaskDetails";
 
 type WorkSession = {
   id: string;
@@ -38,8 +39,12 @@ type WorkSession = {
 
 export default function AgentConnections({
   members,
+  claims,
+  onTaskSelect,
 }: {
   members: { id: string; name: string }[];
+  claims: ClaimSummary[];
+  onTaskSelect: (taskId: string) => void;
 }) {
   const [sessions, setSessions] = useState<WorkSession[]>([]);
   const [error, setError] = useState("");
@@ -83,20 +88,27 @@ export default function AgentConnections({
   const normalizedQuery = query.trim().toLowerCase();
   const rows = members
     .map((member) => {
-      const session = sessions.find((item) => item.member_id === member.id);
+      const claim = claims.find((item) => item.member_id === member.id);
+      const session =
+        claim?.activity ??
+        sessions.find((item) => item.member_id === member.id);
       const unknown = Boolean(error) || session?.freshness === "unknown";
       const statusKey = session
         ? unknown
           ? "unknown"
           : "recent"
         : "not-connected";
-      return { member, session, statusKey };
+      return { member, session, statusKey, claim };
     })
     .filter(
-      ({ member, session, statusKey }) =>
+      ({ member, session, statusKey, claim }) =>
         (statusFilter === "all" || statusFilter === statusKey) &&
         (!normalizedQuery ||
           member.name.toLowerCase().includes(normalizedQuery) ||
+          claim?.task.title.toLowerCase().includes(normalizedQuery) ||
+          claim?.task.linear_identifier
+            .toLowerCase()
+            .includes(normalizedQuery) ||
           session?.summary.toLowerCase().includes(normalizedQuery) ||
           session?.label.toLowerCase().includes(normalizedQuery)),
     );
@@ -162,13 +174,13 @@ export default function AgentConnections({
             <TableHeader>
               <TableRow>
                 <TableHead>Member</TableHead>
-                <TableHead>Activity</TableHead>
-                <TableHead>Last reported</TableHead>
+                <TableHead>Task / activity</TableHead>
+                <TableHead>Context</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map(({ member, session, statusKey }) => {
+              {rows.map(({ member, session, statusKey, claim }) => {
                 const status =
                   statusKey === "recent"
                     ? "Recent report"
@@ -186,18 +198,51 @@ export default function AgentConnections({
                       {member.name}
                     </TableCell>
                     <TableCell className="session-activity">
+                      {claim && (
+                        <Button
+                          variant="ghost"
+                          className="task-link"
+                          onClick={() => onTaskSelect(claim.task.id)}
+                        >
+                          <span>{claim.task.linear_identifier}</span>
+                          {claim.task.title}
+                        </Button>
+                      )}
                       <strong>
                         {session
                           ? session.summary
                           : "No work session reported yet."}
                       </strong>
                       {session && <span>{session.label}</span>}
-                    </TableCell>
-                    <TableCell>
                       {session ? (
                         <time dateTime={session.last_reported_at}>
                           {new Date(session.last_reported_at).toLocaleString()}
                         </time>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {claim ? (
+                        <Button
+                          variant="ghost"
+                          className="context-link"
+                          onClick={() => onTaskSelect(claim.task.id)}
+                        >
+                          <span>Revision {claim.context.revision}</span>
+                          <Badge
+                            variant="outline"
+                            className={`status-pill ${
+                              claim.acknowledged_context_revision
+                                ? "status-joined"
+                                : "status-unknown"
+                            }`}
+                          >
+                            {claim.acknowledged_context_revision
+                              ? "Acknowledged"
+                              : "Pending"}
+                          </Badge>
+                        </Button>
                       ) : (
                         <span className="muted">—</span>
                       )}

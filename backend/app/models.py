@@ -4,7 +4,14 @@ from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
 
 from pydantic import EmailStr, SecretStr, StringConstraints, model_validator
-from sqlalchemy import CheckConstraint, Column, DateTime, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    Index,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 from sqlmodel._compat import SQLModelConfig
@@ -28,6 +35,15 @@ Description = Annotated[
 Detail = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=1000),
+]
+WorkReference = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    ),
 ]
 CREDENTIAL_PATTERN = re.compile(
     r"(?i)(?:api[_ -]?key|access[_ -]?token|password|secret)"
@@ -220,6 +236,85 @@ class SyncOperation(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
     last_error: str | None = None
+
+
+class ContextRevision(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("revision > 0"),
+        CheckConstraint("source_plan_revision > 0"),
+        UniqueConstraint("plan_item_id", "revision"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    plan_item_id: UUID = Field(foreign_key="planitem.id", index=True)
+    revision: int = 1
+    source_plan_revision: int
+    approved_spec: dict[str, str] = Field(
+        sa_column=Column(JSONB, nullable=False)
+    )
+    acceptance_criteria: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    context: str
+    contracts: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    dependencies: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    upstream_evidence: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    blockers: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    valid: bool = True
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class TaskClaim(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'released', 'invalidated')"),
+        Index(
+            "uq_taskclaim_active_task",
+            "plan_item_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index(
+            "uq_taskclaim_active_session",
+            "work_session_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    plan_item_id: UUID = Field(foreign_key="planitem.id", index=True)
+    work_session_id: UUID = Field(foreign_key="worksession.id", index=True)
+    member_id: UUID = Field(foreign_key="member.id", index=True)
+    context_revision_id: UUID = Field(foreign_key="contextrevision.id")
+    acknowledged_context_revision_id: UUID | None = Field(
+        default=None,
+        foreign_key="contextrevision.id",
+    )
+    branch: str
+    worktree: str
+    status: str = "active"
+    claimed_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    acknowledged_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
 
 
 class Credentials(SQLModel):
@@ -466,3 +561,57 @@ class PlanView(SQLModel):
     ]
     sync_error: str | None
     tasks: list[PlanItemView]
+
+
+class ClaimInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    task_id: UUID
+    branch: WorkReference
+    worktree: WorkReference
+
+
+class AcknowledgmentInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    context_revision_id: UUID
+
+
+class ContextPackageView(SQLModel):
+    id: UUID
+    revision: int
+    approved_spec: dict[str, str]
+    acceptance_criteria: list[str]
+    context: str
+    contracts: list[str]
+    dependencies: list[str]
+    upstream_evidence: list[str]
+    blockers: list[str]
+    repository_instructions: list[str]
+
+
+class ClaimedTaskView(SQLModel):
+    id: UUID
+    key: str
+    title: str
+    owner_member_id: UUID
+    linear_identifier: str
+
+
+class ClaimView(SQLModel):
+    id: UUID
+    status: Literal["active", "released", "invalidated"]
+    member_id: UUID
+    work_session_id: UUID
+    branch: str
+    worktree: str
+    claimed_at: datetime
+    acknowledged_context_revision: int | None
+    activity: SessionReport
+    task: ClaimedTaskView
+    context: ContextPackageView
+
+
+class TaskDetailView(SQLModel):
+    task: PlanItemView
+    owner: PublicMember
+    context: ContextPackageView
+    claim: ClaimView | None

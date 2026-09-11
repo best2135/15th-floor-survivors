@@ -49,6 +49,8 @@ def build_mcp(server: str, token: str) -> FastMCP:
             "Use check_connection when the user starts a work session. "
             "Use report_activity for meaningful, concise status updates. "
             "The coordinator's agent may use submit_plan to create a draft. "
+            "Use claim_task only for approved work. Read its context, "
+            "AGENTS.md, and relevant local code before acknowledge_context. "
             "Exclude credentials, source code and full conversations. "
             "Reports do not prove ongoing execution. No background loop."
         ),
@@ -125,6 +127,32 @@ def build_mcp(server: str, token: str) -> FastMCP:
                 "title": title,
                 "tasks": tasks,
             },
+        )
+
+    @mcp.tool()
+    async def claim_task(
+        task_id: str,
+        branch: str,
+        worktree: str,
+    ) -> dict[str, Any]:
+        """Claim approved assigned work and receive its context package."""
+        await request(
+            "/api/agent/work-sessions", {"id": session_id, "label": "Codex"}
+        )
+        return await request(
+            f"/api/agent/work-sessions/{session_id}/claims",
+            {"task_id": task_id, "branch": branch, "worktree": worktree},
+        )
+
+    @mcp.tool()
+    async def acknowledge_context(
+        claim_id: str,
+        context_revision_id: str,
+    ) -> dict[str, Any]:
+        """Acknowledge context after inspecting the local repository."""
+        return await request(
+            f"/api/agent/claims/{claim_id}/acknowledgments",
+            {"context_revision_id": context_revision_id},
         )
 
     return mcp
