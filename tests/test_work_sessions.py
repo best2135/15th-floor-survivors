@@ -82,7 +82,7 @@ def test_member_isolation_revocation_and_stale_activity(
 ):
     from datetime import timedelta
 
-    from backend.app.api.routes import agents as api_module
+    from backend.app import task_details
 
     human = human_client()
     invite = human.post(
@@ -140,8 +140,10 @@ def test_member_isolation_revocation_and_stale_activity(
     )
     assert len(alice.get("/api/work-sessions").json()) == 1
     assert TestClient(app).get("/api/work-sessions").status_code == 401
-    time = api_module.now()
-    monkeypatch.setattr(api_module, "now", lambda: time + timedelta(minutes=6))
+    time = task_details.now()
+    monkeypatch.setattr(
+        task_details, "now", lambda: time + timedelta(minutes=6)
+    )
     assert alice.get("/api/work-sessions").json()[0]["freshness"] == "unknown"
     assert len(human.get("/api/workspace").json()["members"]) == 2
     replacement = human.post("/api/agent-credentials").json()["token"]

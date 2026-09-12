@@ -5,11 +5,13 @@ from sqlmodel import Session
 from backend.app.core.db import engine
 from backend.app.integrations.linear import LinearUncertainError
 from backend.app.models import ContextRevision, TaskClaim, WorkSession
-from tests.test_reports import ready_claims
+from tests.scenarios import ready_claims
 
 
 def test_review_handoff_rejects_superseded_session(monkeypatch):
-    _, _, agents, claims = ready_claims(monkeypatch)
+    scenario = ready_claims(monkeypatch)
+    agents = scenario.agents
+    claims = scenario.claims
     claim_id = UUID(claims["Drew"]["id"])
     with Session(engine) as database:
         claim = database.get(TaskClaim, claim_id)
@@ -32,9 +34,14 @@ def test_review_handoff_rejects_superseded_session(monkeypatch):
 
 
 def test_review_handoff_merge_evidence_and_policy(monkeypatch):
-    from backend.app.api.routes import github, reviews
+    from backend.app import review_handoffs as reviews
+    from backend.app.api.routes import github
 
-    human, alice, agents, claims = ready_claims(monkeypatch)
+    scenario = ready_claims(monkeypatch)
+    human = scenario.coordinator
+    alice = scenario.teammate
+    agents = scenario.agents
+    claims = scenario.claims
     members = human.get("/api/workspace").json()["members"]
     drew = next(member for member in members if member["name"] == "Drew")
     alice_member = next(

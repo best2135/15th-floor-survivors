@@ -25,8 +25,8 @@ from backend.app.models import (
     TaskReassignment,
     WorkSession,
     now,
-    public_member,
 )
+from backend.app.task_details import reassignment_view
 
 router = APIRouter(tags=["reassignments"])
 
@@ -36,35 +36,6 @@ def lock_task(db: Session, task_id: UUID) -> None:
         text("SELECT pg_advisory_xact_lock(:key)"),
         {"key": task_id.int % (2**63 - 1)},
     )
-
-
-def reassignment_view(db: Session, reassignment: TaskReassignment) -> dict:
-    previous = db.get(Member, reassignment.previous_owner_member_id)
-    new = db.get(Member, reassignment.new_owner_member_id)
-    if previous is None or new is None:
-        raise HTTPException(409, "Reassignment records are incomplete.")
-    return {
-        "id": reassignment.id,
-        "task_id": reassignment.plan_item_id,
-        "request_key": reassignment.request_key,
-        "previous_owner": public_member(previous),
-        "new_owner": public_member(new),
-        "unfinished_work": reassignment.unfinished_work,
-        "state": reassignment.state,
-        "attempts": reassignment.attempts,
-        "last_error": reassignment.last_error,
-        "created_at": reassignment.created_at,
-        "completed_at": reassignment.completed_at,
-    }
-
-
-def reassignment_for_task(db: Session, task_id: UUID) -> dict | None:
-    reassignment = db.exec(
-        select(TaskReassignment)
-        .where(TaskReassignment.plan_item_id == task_id)
-        .order_by(col(TaskReassignment.created_at).desc())
-    ).first()
-    return reassignment_view(db, reassignment) if reassignment else None
 
 
 def set_failure(

@@ -1,0 +1,152 @@
+export type Member = {
+  id: string;
+  name: string;
+  email: string;
+  role: "coordinator" | "member";
+};
+
+export type Workspace = {
+  name: string;
+  current_member: Member;
+  members: Member[];
+};
+
+export type Invitation = {
+  id: string;
+  email: string;
+  expires_at: string;
+};
+
+export type ContextPackage = {
+  id: string;
+  revision: number;
+  approved_spec: { title: string; task_description: string };
+  acceptance_criteria: string[];
+  context: string;
+  contracts: string[];
+  dependencies: string[];
+  upstream_evidence: string[];
+  blockers: string[];
+  valid: boolean;
+  repository_instructions: string[];
+};
+
+export type ClaimSummary = {
+  id: string;
+  status: "active" | "released" | "invalidated";
+  member_id: string;
+  work_session_id: string;
+  branch: string;
+  worktree: string;
+  claimed_at: string;
+  acknowledged_context_revision: number | null;
+  activity: {
+    id: string;
+    member_id: string;
+    label: string;
+    summary: string;
+    last_reported_at: string;
+    freshness: "recent" | "unknown";
+  };
+  task: {
+    id: string;
+    key: string;
+    title: string;
+    owner_member_id: string;
+    linear_identifier: string;
+  };
+  context: ContextPackage;
+};
+
+export type ReviewHandoffSummary = {
+  id: string;
+  claim_id: string;
+  member_id: string;
+  task: ClaimSummary["task"];
+  pull_number: number;
+  pull_request_url: string;
+  base_branch: string;
+  head_branch: string;
+  head_sha: string;
+  status: "awaiting_review" | "merged";
+  verification_evidence: string[];
+  required_checks: string[];
+  required_checks_known: boolean;
+  checks: { name: string; status: string; conclusion: string | null }[];
+  peer_review: { login: string; state: string; url: string } | null;
+  policy_status: "pending" | "compliant" | "violation";
+  policy_violations: string[];
+  merge_commit_sha: string | null;
+  linear_sync_state:
+    "not_started" | "pending" | "synced" | "failed" | "uncertain";
+  last_error: string | null;
+  submitted_at: string;
+  refreshed_at: string | null;
+  merged_at: string | null;
+};
+
+export type TaskReport = {
+  id: string;
+  kind: "progress" | "blocker";
+  blocker_kind: "implementation" | "scope" | "contract" | null;
+  summary: string;
+  changed_files: string[];
+  contracts: string[];
+  evidence: string[];
+  created_at: string;
+  author: { id: string; name: string };
+  freshness: "recent" | "unknown";
+  overlaps: {
+    task_id: string;
+    key: string;
+    title: string;
+    reasons: string[];
+  }[];
+};
+
+export type Decision = {
+  id: string;
+  kind: "scope" | "contract";
+  status: "open" | "resolved";
+  summary: string;
+  evidence: string[];
+  affected_tasks: { id: string; key: string; title: string }[];
+  reported_by: { id: string; name: string };
+  created_at: string;
+  resolution: string | null;
+  resolved_by: { id: string; name: string } | null;
+  resolved_at: string | null;
+};
+
+export type Reassignment = {
+  id: string;
+  task_id: string;
+  request_key: string;
+  previous_owner: Pick<Member, "id" | "name">;
+  new_owner: Pick<Member, "id" | "name">;
+  unfinished_work: string;
+  state: "pending" | "synced" | "failed" | "uncertain";
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+
+export type TaskDetail = {
+  task: {
+    id: string;
+    key: string;
+    title: string;
+    description: string;
+    acceptance_criteria: string[];
+    linear_identifier: string | null;
+    linear_url: string | null;
+  };
+  owner: Member;
+  context: ContextPackage;
+  claim: ClaimSummary | null;
+  reports: TaskReport[];
+  decisions: Decision[];
+  reassignment: Reassignment | null;
+  handoff: ReviewHandoffSummary | null;
+};

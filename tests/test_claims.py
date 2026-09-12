@@ -4,114 +4,15 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-
-INSPECTION = {
-    "teams": [
-        {
-            "id": "linear-team-1",
-            "name": "Product",
-            "members": [
-                {
-                    "id": "linear-drew",
-                    "name": "Drew",
-                    "email": "drew@example.com",
-                }
-            ],
-        }
-    ]
-}
-
-
-def ready_task(monkeypatch):
-    from backend.app.api.routes import plans
-
-    human = TestClient(app, headers={"X-Requested-With": "workspace"})
-    assert (
-        human.post(
-            "/api/setup",
-            json={
-                "setup_key": "test-setup-key-with-at-least-32-characters",
-                "workspace_name": "15th Floor",
-                "name": "Drew",
-                "email": "drew@example.com",
-                "password": "correct horse battery staple",
-            },
-        ).status_code
-        == 201
-    )
-    member = human.get("/api/workspace").json()["current_member"]
-    monkeypatch.setattr(plans, "inspect_workspace", lambda api_key: INSPECTION)
-    assert (
-        human.post(
-            "/api/linear/connection",
-            json={
-                "api_key": "lin_api_test_key_with_enough_characters",
-                "team_id": "linear-team-1",
-                "mappings": [
-                    {
-                        "member_id": member["id"],
-                        "linear_user_id": "linear-drew",
-                    }
-                ],
-            },
-        ).status_code
-        == 200
-    )
-    monkeypatch.setattr(
-        plans,
-        "create_issue",
-        lambda *args: {
-            "id": "linear-issue-1",
-            "identifier": "PRO-1",
-            "url": "https://linear.app/product/issue/PRO-1",
-        },
-    )
-    token = human.post("/api/agent-credentials").json()["token"]
-    agent = TestClient(
-        app,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "X-Requested-With": "workspace",
-        },
-    )
-    session_id = str(uuid4())
-    assert (
-        agent.post(
-            "/api/agent/work-sessions",
-            json={"id": session_id, "label": "Codex"},
-        ).status_code
-        == 200
-    )
-    proposal = agent.post(
-        "/api/agent/plans",
-        json={
-            "submission_key": "claim-context-v1",
-            "title": "Claim context",
-            "tasks": [
-                {
-                    "key": "claim-api",
-                    "title": "Build task claims",
-                    "description": "Claim synchronized assigned work.",
-                    "acceptance_criteria": [
-                        "Only one work session owns the task."
-                    ],
-                    "suggested_owner_member_id": member["id"],
-                    "owner_rationale": "Owns the coordination backend.",
-                    "context": "Reuse the approved plan and work session.",
-                    "contracts": ["POST /api/agent/claims is idempotent."],
-                    "dependencies": [],
-                }
-            ],
-        },
-    ).json()
-    approved = human.post(f"/api/plans/{proposal['id']}/approve")
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["sync_state"] == "synced"
-    return human, agent, session_id, approved.json()["tasks"][0], token
+from tests.scenarios import ready_task
 
 
 def test_owner_claims_and_acknowledges_curated_context(monkeypatch):
-    human, agent, session_id, task, _ = ready_task(monkeypatch)
+    scenario = ready_task(monkeypatch)
+    human = scenario.coordinator
+    agent = scenario.agent
+    session_id = scenario.session_id
+    task = scenario.task
     from backend.app.api.routes import claims
 
     monkeypatch.setattr(
@@ -193,8 +94,14 @@ def test_owner_claims_and_acknowledges_curated_context(monkeypatch):
 
 
 def test_claim_race_and_owner_boundaries(monkeypatch):
-    human, agent, first_session, task, token = ready_task(monkeypatch)
-    from backend.app.api.routes import claims, plans
+    scenario = ready_task(monkeypatch)
+    human = scenario.coordinator
+    agent = scenario.agent
+    first_session = scenario.session_id
+    task = scenario.task
+    token = scenario.token
+    from backend.app import plan_sync
+    from backend.app.api.routes import claims
 
     monkeypatch.setattr(
         claims,
@@ -262,7 +169,7 @@ def test_claim_race_and_owner_boundaries(monkeypatch):
     claim_id = winning_response.json()["id"]
 
     monkeypatch.setattr(
-        plans,
+        plan_sync,
         "create_issue",
         lambda *args: {
             "id": "linear-issue-2",
@@ -353,8 +260,11 @@ def test_claim_race_and_owner_boundaries(monkeypatch):
 
 
 def test_draft_and_unsynchronized_tasks_are_not_claimable(monkeypatch):
-    human, agent, _, _, _ = ready_task(monkeypatch)
-    from backend.app.api.routes import claims, plans
+    scenario = ready_task(monkeypatch)
+    human = scenario.coordinator
+    agent = scenario.agent
+    from backend.app import plan_sync
+    from backend.app.api.routes import claims
     from backend.app.integrations.linear import LinearUncertainError
 
     member_id = human.get("/api/workspace").json()["current_member"]["id"]
@@ -401,7 +311,7 @@ def test_draft_and_unsynchronized_tasks_are_not_claimable(monkeypatch):
     )
 
     monkeypatch.setattr(
-        plans,
+        plan_sync,
         "create_issue",
         lambda *args: (_ for _ in ()).throw(
             LinearUncertainError("Linear did not confirm the request.")

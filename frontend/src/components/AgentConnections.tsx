@@ -26,7 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
-import type { ClaimSummary } from "@/components/TaskDetails";
+import type { ClaimSummary, Member } from "@/lib/contracts";
 
 type WorkSession = {
   id: string;
@@ -40,10 +40,12 @@ type WorkSession = {
 export default function AgentConnections({
   members,
   claims,
+  refreshVersion,
   onTaskSelect,
 }: {
-  members: { id: string; name: string }[];
+  members: Member[];
   claims: ClaimSummary[];
+  refreshVersion: number;
   onTaskSelect: (taskId: string) => void;
 }) {
   const [sessions, setSessions] = useState<WorkSession[]>([]);
@@ -71,7 +73,7 @@ export default function AgentConnections({
       if (!document.hidden) void refresh();
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, refreshVersion]);
 
   async function revoke() {
     setBusy(true);
