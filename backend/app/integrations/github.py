@@ -4,7 +4,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 GITHUB_API_URL = "https://api.github.com"
-GITHUB_API_VERSION = "2026-03-10"
+GITHUB_API_VERSION = "2022-11-28"
 PROTECTION_UNAVAILABLE = object()
 
 
