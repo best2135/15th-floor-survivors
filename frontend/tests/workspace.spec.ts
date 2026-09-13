@@ -1122,3 +1122,76 @@ test("review handoff shows GitHub evidence and policy violations", async ({
     fullPage: true,
   });
 });
+
+test("team creates a prompt session with chat, approvals, and ideas", async ({
+  page,
+}) => {
+  const setup = await page.request.post("/api/setup", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      setup_key: "browser-test-setup-key-with-32-characters",
+      workspace_name: "15th Floor",
+      name: "Drew",
+      email: "drew@example.com",
+      password: "correct horse battery staple",
+    },
+  });
+  if (setup.status() === 409) {
+    const login = await page.request.post("/api/login", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        email: "drew@example.com",
+        password: "correct horse battery staple",
+      },
+    });
+    expect(login.status()).toBe(200);
+  }
+  await page.goto("/");
+  await page.getByRole("button", { name: "New session" }).click();
+  await page.getByLabel("Session title").fill("Improve onboarding");
+  await expect(
+    page.getByRole("button", { name: /Prompt session/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Start session" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Improve onboarding" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Pair my Codex" }).click();
+  await expect(page.getByText("Pairing code", { exact: true })).toBeVisible();
+  await page
+    .getByLabel("Message or prompt")
+    .fill("Let us simplify the first-run experience.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(
+    page.getByText("Let us simplify the first-run experience."),
+  ).toBeVisible();
+
+  await page.getByLabel("Message target").click();
+  await page.getByRole("option", { name: "Drew's Codex" }).click();
+  await page
+    .getByLabel("Message or prompt")
+    .fill("Review onboarding and propose the smallest useful improvement.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(
+    page.getByText(
+      "Review onboarding and propose the smallest useful improvement.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Approve request" }).click();
+  await expect(page.getByText("approved", { exact: true })).toBeVisible();
+
+  await page.getByLabel("Idea title").fill("Readiness summary");
+  await page
+    .getByLabel("Idea details")
+    .fill("Show repository readiness before the first agent request.");
+  await page.getByRole("button", { name: "Add idea" }).click();
+  await expect(
+    page.getByText("Readiness summary", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Accept" }).click();
+  await expect(page.getByText("accepted", { exact: true })).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("prompt-session.png"),
+    fullPage: true,
+  });
+});

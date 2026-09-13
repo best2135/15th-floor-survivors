@@ -1,0 +1,595 @@
+import {
+  Bot,
+  Check,
+  ChevronRight,
+  Lightbulb,
+  Loader2,
+  MessageSquareText,
+  Send,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { api } from "@/lib/api";
+import type {
+  CollaborationSession,
+  LocalEnvironment,
+  PromptRequest,
+  SessionEvent,
+  Workspace,
+} from "@/lib/contracts";
+
+function initials(name: string) {
+  return name
+    .split(" ")
+    .map((part) => part[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+}
+
+function promptStatusClass(status: PromptRequest["status"]) {
+  if (status === "approved" || status === "completed") return "status-joined";
+  if (status === "declined" || status === "failed") return "status-unknown";
+  return "status-idle";
+}
+
+export function SessionRoom({
+  sessionId,
+  workspace,
+  coordinator,
+  onOpenDelivery,
+}: {
+  sessionId: string;
+  workspace: Workspace;
+  coordinator: boolean;
+  onOpenDelivery: () => void;
+}) {
+  const [detail, setDetail] = useState<CollaborationSession | null>(null);
+  const [environments, setEnvironments] = useState<LocalEnvironment[]>([]);
+  const [pairingCode, setPairingCode] = useState("");
+  const [message, setMessage] = useState("");
+  const [target, setTarget] = useState("team");
+  const [permissionMode, setPermissionMode] = useState<
+    "read_only" | "workspace_write"
+  >("workspace_write");
+  const [ideaTitle, setIdeaTitle] = useState("");
+  const [ideaBody, setIdeaBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const [session, nextEnvironments] = await Promise.all([
+      api<CollaborationSession>(`/collaboration-sessions/${sessionId}`),
+      api<LocalEnvironment[]>("/environments"),
+    ]);
+    setDetail(session);
+    setEnvironments(nextEnvironments);
+  }, [sessionId]);
+
+  useEffect(() => {
+    setDetail(null);
+    setError("");
+    setTarget("team");
+    setMessage("");
+    load().catch((reason: Error) => setError(reason.message));
+    const timer = window.setInterval(() => {
+      load().catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const promptById = useMemo(
+    () =>
+      new Map(
+        (detail?.prompt_requests || []).map((prompt) => [prompt.id, prompt]),
+      ),
+    [detail],
+  );
+
+  async function sendMessage() {
+    if (!detail || !message.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const key = crypto.randomUUID().slice(0, 12);
+      if (target === "team") {
+        await api(`/collaboration-sessions/${sessionId}/messages`, "POST", {
+          event_key: `message-${key}`,
+          body: message,
+        });
+      } else {
+        await api(
+          `/collaboration-sessions/${sessionId}/prompt-requests`,
+          "POST",
+          {
+            request_key: `prompt-${key}`,
+            target_member_id: target,
+            prompt: message,
+            permission_mode: permissionMode,
+          },
+        );
+      }
+      setMessage("");
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decidePrompt(
+    promptId: string,
+    decision: "approve" | "decline",
+  ) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/prompt-requests/${promptId}/${decision}`, "POST", {});
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addIdea() {
+    if (!ideaTitle.trim() || !ideaBody.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/collaboration-sessions/${sessionId}/ideas`, "POST", {
+        idea_key: `idea-${crypto.randomUUID().slice(0, 12)}`,
+        title: ideaTitle,
+        body: ideaBody,
+      });
+      setIdeaTitle("");
+      setIdeaBody("");
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setIdeaStatus(
+    ideaId: string,
+    status: "accepted" | "rejected",
+  ) {
+    setBusy(true);
+    try {
+      await api(`/ideas/${ideaId}/status`, "POST", { status });
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createPairingCode() {
+    setBusy(true);
+    setError("");
+    try {
+      const pairing = await api<{ code: string }>(
+        "/environments/pairing-codes",
+        "POST",
+        {},
+      );
+      setPairingCode(pairing.code);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!detail) {
+    return (
+      <div className="session-loading" role="status">
+        {error ? (
+          <span className="error">{error}</span>
+        ) : (
+          <Loader2 className="spin" />
+        )}
+      </div>
+    );
+  }
+
+  const participant = detail.session.participant_ids.includes(
+    workspace.current_member.id,
+  );
+
+  return (
+    <div className="session-workspace">
+      <section className="session-center">
+        <header className="session-header">
+          <div>
+            <div className="session-kicker">
+              <Badge variant="outline">
+                {detail.session.workflow === "prompt"
+                  ? "Prompt session"
+                  : "Structured delivery"}
+              </Badge>
+              <span>best2135/15th-floor-survivors</span>
+            </div>
+            <h1>{detail.session.title}</h1>
+          </div>
+          {detail.session.workflow === "structured" && (
+            <Button variant="secondary" size="sm" onClick={onOpenDelivery}>
+              Open delivery workspace <ChevronRight size={14} />
+            </Button>
+          )}
+        </header>
+        <div className="session-timeline" aria-live="polite">
+          {detail.events.map((event) => (
+            <TimelineEvent
+              key={event.id}
+              event={event}
+              prompt={
+                typeof event.data.prompt_request_id === "string"
+                  ? promptById.get(event.data.prompt_request_id)
+                  : undefined
+              }
+              currentMemberId={workspace.current_member.id}
+              busy={busy}
+              onDecision={decidePrompt}
+            />
+          ))}
+        </div>
+        {error && (
+          <p className="session-error error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="session-composer">
+          <Textarea
+            aria-label="Message or prompt"
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            placeholder={
+              participant
+                ? "Message the team or request an agent…"
+                : "You can read this session"
+            }
+            disabled={!participant || busy}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void sendMessage();
+              }
+            }}
+          />
+          <div className="composer-controls">
+            <Select
+              value={target}
+              onValueChange={setTarget}
+              disabled={!participant || detail.session.workflow !== "prompt"}
+            >
+              <SelectTrigger aria-label="Message target">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="team">Team message</SelectItem>
+                {detail.participants.map((member) => (
+                  <SelectItem key={member.id} value={member.id}>
+                    {member.name}&apos;s Codex
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {target !== "team" && (
+              <Select
+                value={permissionMode}
+                onValueChange={(value) =>
+                  setPermissionMode(value as typeof permissionMode)
+                }
+              >
+                <SelectTrigger aria-label="Prompt permission">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="workspace_write">
+                    Workspace write
+                  </SelectItem>
+                  <SelectItem value="read_only">Read only</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+            <Button
+              size="icon"
+              aria-label="Send"
+              disabled={!participant || busy || !message.trim()}
+              onClick={sendMessage}
+            >
+              {busy ? <Loader2 className="spin" /> : <Send />}
+            </Button>
+          </div>
+        </div>
+      </section>
+      <aside className="session-rail">
+        <section>
+          <div className="rail-heading">
+            <span>People</span>
+            <Badge variant="outline">{detail.participants.length}</Badge>
+          </div>
+          {!environments.some(
+            (environment) =>
+              environment.member.id === workspace.current_member.id,
+          ) && (
+            <div className="pair-environment">
+              {pairingCode ? (
+                <>
+                  <span>Pairing code</span>
+                  <code>{pairingCode}</code>
+                  <small>Expires in 10 minutes. Use it on your computer.</small>
+                </>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={createPairingCode}
+                >
+                  Pair my Codex
+                </Button>
+              )}
+            </div>
+          )}
+          <div className="participant-list">
+            {detail.participants.map((member) => {
+              const environment = environments.find(
+                (item) => item.member.id === member.id,
+              );
+              return (
+                <div className="participant-row" key={member.id}>
+                  <Avatar aria-hidden="true">
+                    <AvatarFallback>{initials(member.name)}</AvatarFallback>
+                  </Avatar>
+                  <div>
+                    <strong>
+                      {member.name}
+                      <i
+                        className={`presence-dot ${
+                          environment?.connection === "connected"
+                            ? "online"
+                            : ""
+                        }`}
+                      />
+                    </strong>
+                    <span>
+                      {environment
+                        ? `${environment.label} · ${environment.connection}`
+                        : "Agent not paired"}
+                    </span>
+                    <Usage environment={environment} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+        <section className="ideas-panel">
+          <div className="rail-heading">
+            <span>Ideas</span>
+            <Lightbulb size={14} />
+          </div>
+          {participant && (
+            <div className="idea-composer">
+              <Input
+                aria-label="Idea title"
+                placeholder="Idea title"
+                value={ideaTitle}
+                onChange={(event) => setIdeaTitle(event.target.value)}
+              />
+              <Textarea
+                aria-label="Idea details"
+                placeholder="Capture it without interrupting the room"
+                value={ideaBody}
+                onChange={(event) => setIdeaBody(event.target.value)}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy || !ideaTitle.trim() || !ideaBody.trim()}
+                onClick={addIdea}
+              >
+                Add idea
+              </Button>
+            </div>
+          )}
+          <div className="idea-list">
+            {detail.ideas.map((idea) => (
+              <article className="idea-card" key={idea.id}>
+                <div>
+                  <strong>{idea.title}</strong>
+                  <Badge
+                    variant="outline"
+                    className={`status-pill ${
+                      idea.status === "accepted"
+                        ? "status-joined"
+                        : idea.status === "rejected"
+                          ? "status-unknown"
+                          : "status-idle"
+                    }`}
+                  >
+                    {idea.status}
+                  </Badge>
+                </div>
+                <p>{idea.body}</p>
+                <span>By {idea.author.name}</span>
+                {coordinator && idea.status === "draft" && (
+                  <div className="idea-actions">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Reject ${idea.title}`}
+                      onClick={() => setIdeaStatus(idea.id, "rejected")}
+                    >
+                      <X />
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setIdeaStatus(idea.id, "accepted")}
+                    >
+                      <Check /> Accept
+                    </Button>
+                  </div>
+                )}
+              </article>
+            ))}
+            {detail.ideas.length === 0 && (
+              <p className="rail-empty">
+                Ideas stay here until the team uses them.
+              </p>
+            )}
+          </div>
+        </section>
+      </aside>
+    </div>
+  );
+}
+
+function Usage({ environment }: { environment: LocalEnvironment | undefined }) {
+  if (!environment) return <small className="usage-label">Usage unknown</small>;
+  if (environment.usage_state === "private") {
+    return <small className="usage-label">Usage private</small>;
+  }
+  if (
+    environment.session_remaining === null &&
+    environment.weekly_remaining === null
+  ) {
+    return (
+      <small className="usage-label">Usage {environment.usage_state}</small>
+    );
+  }
+  return (
+    <div className="usage-summary">
+      <small className="usage-label">Usage · {environment.usage_state}</small>
+      {environment.session_remaining !== null && (
+        <div>
+          <span title={resetTitle(environment.session_resets_at)}>Session</span>
+          <strong>{Math.round(environment.session_remaining)}%</strong>
+          <i>
+            <b style={{ width: `${environment.session_remaining}%` }} />
+          </i>
+          <em>{resetTitle(environment.session_resets_at)}</em>
+        </div>
+      )}
+      {environment.weekly_remaining !== null && (
+        <div>
+          <span title={resetTitle(environment.weekly_resets_at)}>Weekly</span>
+          <strong>{Math.round(environment.weekly_remaining)}%</strong>
+          <i>
+            <b style={{ width: `${environment.weekly_remaining}%` }} />
+          </i>
+          <em>{resetTitle(environment.weekly_resets_at)}</em>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function resetTitle(value: string | null) {
+  return value
+    ? `Resets ${new Date(value).toLocaleString()}`
+    : "Reset unavailable";
+}
+
+function TimelineEvent({
+  event,
+  prompt,
+  currentMemberId,
+  busy,
+  onDecision,
+}: {
+  event: SessionEvent;
+  prompt: PromptRequest | undefined;
+  currentMemberId: string;
+  busy: boolean;
+  onDecision: (promptId: string, decision: "approve" | "decline") => void;
+}) {
+  if (event.kind === "system" || event.kind === "prompt_status") {
+    return <div className="timeline-system">{event.body}</div>;
+  }
+  if (event.kind === "idea") {
+    return (
+      <div className="timeline-system">
+        <Lightbulb size={13} /> {event.body}
+      </div>
+    );
+  }
+  if (event.kind === "prompt_request" && prompt) {
+    const canDecide =
+      prompt.target.id === currentMemberId &&
+      prompt.status === "waiting_for_owner";
+    return (
+      <article className="prompt-event">
+        <div className="prompt-event-heading">
+          <Bot size={15} />
+          <strong>{prompt.target.name}&apos;s Codex</strong>
+          <Badge
+            variant="outline"
+            className={`status-pill ${promptStatusClass(prompt.status)}`}
+          >
+            {prompt.status.replaceAll("_", " ")}
+          </Badge>
+        </div>
+        <p>{prompt.prompt}</p>
+        <span>
+          Requested by {prompt.requester.name} ·{" "}
+          {prompt.permission_mode.replaceAll("_", " ")}
+        </span>
+        {canDecide && (
+          <div className="prompt-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => onDecision(prompt.id, "decline")}
+            >
+              Decline
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => onDecision(prompt.id, "approve")}
+            >
+              Approve request
+            </Button>
+          </div>
+        )}
+      </article>
+    );
+  }
+  return (
+    <article className="timeline-message">
+      <Avatar aria-hidden="true">
+        <AvatarFallback>
+          {initials(event.author?.name || "Team")}
+        </AvatarFallback>
+      </Avatar>
+      <div>
+        <strong>{event.author?.name || "Workspace"}</strong>
+        <p>{event.body}</p>
+      </div>
+      <MessageSquareText size={14} />
+    </article>
+  );
+}

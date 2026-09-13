@@ -4,13 +4,17 @@ import {
   ClipboardCheck,
   Layers2,
   LogOut,
+  MessageSquareText,
   Moon,
+  Plus,
   Sun,
   Users,
 } from "lucide-react";
 
 import { DecisionQueue } from "@/components/DecisionQueue";
+import { NewSessionDialog } from "@/components/NewSessionDialog";
 import { PlanReview } from "@/components/PlanReview";
+import { SessionRoom } from "@/components/SessionRoom";
 import { TaskDetails } from "@/components/TaskDetails";
 import { TeamOverview } from "@/components/TeamOverview";
 import { WorkspaceAccess } from "@/components/WorkspaceAccess";
@@ -19,11 +23,13 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type {
   ClaimSummary,
+  CollaborationSession,
+  CollaborationSessionSummary,
   ReviewHandoffSummary,
   Workspace,
 } from "@/lib/contracts";
 
-type Page = "team" | "plans" | "decisions";
+type Page = "team" | "plans" | "decisions" | "session";
 
 function initials(name: string) {
   return name
@@ -41,9 +47,14 @@ export default function App() {
   );
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
   const [handoffs, setHandoffs] = useState<ReviewHandoffSummary[]>([]);
+  const [sessions, setSessions] = useState<CollaborationSessionSummary[]>([]);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [page, setPage] = useState<Page>("team");
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
+    null,
+  );
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -53,13 +64,15 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     const current = await api<Workspace>("/workspace");
-    const [nextClaims, nextHandoffs] = await Promise.all([
+    const [nextClaims, nextHandoffs, nextSessions] = await Promise.all([
       api<ClaimSummary[]>("/claims"),
       api<ReviewHandoffSummary[]>("/review-handoffs"),
+      api<CollaborationSessionSummary[]>("/collaboration-sessions"),
     ]);
     setWorkspace(current);
     setClaims(nextClaims);
     setHandoffs(nextHandoffs);
+    setSessions(nextSessions);
     setRefreshVersion((version) => version + 1);
   }, []);
 
@@ -81,14 +94,25 @@ export default function App() {
   }
 
   const coordinator = workspace.current_member.role === "coordinator";
+  const selectedSession = sessions.find(
+    (session) => session.id === selectedSessionId,
+  );
   const pageName =
-    page === "team"
-      ? "Team overview"
-      : page === "plans"
-        ? "Plan review"
-        : "Decision queue";
+    page === "session"
+      ? selectedSession?.title || "Session"
+      : page === "team"
+        ? "Team overview"
+        : page === "plans"
+          ? "Plan review"
+          : "Decision queue";
   const PageIcon =
-    page === "team" ? Users : page === "plans" ? ClipboardCheck : CircleHelp;
+    page === "session"
+      ? MessageSquareText
+      : page === "team"
+        ? Users
+        : page === "plans"
+          ? ClipboardCheck
+          : CircleHelp;
 
   async function signOut() {
     setError("");
@@ -110,7 +134,42 @@ export default function App() {
           </span>
           <strong>{workspace.name}</strong>
         </div>
-        <div className="sidebar-section">Workspace</div>
+        <Button
+          className="new-session-button"
+          size="sm"
+          onClick={() => setNewSessionOpen(true)}
+        >
+          <Plus size={14} /> New session
+        </Button>
+        <div className="sidebar-section">Sessions</div>
+        <div className="session-nav-list">
+          {sessions.map((session) => (
+            <Button
+              key={session.id}
+              variant="ghost"
+              className={`nav-item session-nav-item ${
+                page === "session" && selectedSessionId === session.id
+                  ? "active"
+                  : ""
+              }`}
+              onClick={() => {
+                setSelectedSessionId(session.id);
+                setPage("session");
+              }}
+            >
+              {session.workflow === "prompt" ? (
+                <MessageSquareText size={15} />
+              ) : (
+                <ClipboardCheck size={15} />
+              )}
+              <span>{session.title}</span>
+            </Button>
+          ))}
+          {sessions.length === 0 && (
+            <span className="empty-session-nav">No sessions yet</span>
+          )}
+        </div>
+        <div className="sidebar-section">Project</div>
         <Button
           variant="ghost"
           className={`nav-item nav-team ${page === "team" ? "active" : ""}`}
@@ -166,13 +225,23 @@ export default function App() {
             <span>Sign out</span>
           </Button>
         </header>
-        <main className="content" id="main-content">
+        <main
+          className={`content ${page === "session" ? "session-page" : ""}`}
+          id="main-content"
+        >
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
-          {page === "team" ? (
+          {page === "session" && selectedSessionId ? (
+            <SessionRoom
+              sessionId={selectedSessionId}
+              workspace={workspace}
+              coordinator={coordinator}
+              onOpenDelivery={() => setPage("plans")}
+            />
+          ) : page === "team" ? (
             <TeamOverview
               workspace={workspace}
               claims={claims}
@@ -202,6 +271,19 @@ export default function App() {
         coordinator={coordinator}
         onChanged={refresh}
         onClose={() => setSelectedTaskId(null)}
+      />
+      <NewSessionDialog
+        open={newSessionOpen}
+        workspace={workspace}
+        onOpenChange={setNewSessionOpen}
+        onCreated={(created: CollaborationSession) => {
+          setSessions((current) => [
+            created.session,
+            ...current.filter((item) => item.id !== created.session.id),
+          ]);
+          setSelectedSessionId(created.session.id);
+          setPage("session");
+        }}
       />
     </div>
   );

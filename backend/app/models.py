@@ -87,6 +87,191 @@ class Member(SQLModel, table=True):
     )
 
 
+class CollaborationSession(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("workflow IN ('prompt', 'structured')"),
+        CheckConstraint("permission_mode IN ('read_only', 'workspace_write')"),
+        CheckConstraint("status IN ('active', 'archived')"),
+        UniqueConstraint("workspace_id", "session_key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    session_key: str
+    title: str
+    workflow: str
+    permission_mode: str
+    status: str = "active"
+    created_by_id: UUID = Field(foreign_key="member.id")
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class SessionParticipant(SQLModel, table=True):
+    session_id: UUID = Field(
+        primary_key=True,
+        foreign_key="collaborationsession.id",
+    )
+    member_id: UUID = Field(primary_key=True, foreign_key="member.id")
+    joined_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class SessionEvent(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("sequence > 0"),
+        CheckConstraint(
+            "kind IN "
+            "('message', 'prompt_request', 'prompt_status', 'idea', 'system')"
+        ),
+        UniqueConstraint("session_id", "sequence"),
+        UniqueConstraint("session_id", "event_key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    session_id: UUID = Field(
+        foreign_key="collaborationsession.id",
+        index=True,
+    )
+    sequence: int
+    event_key: str
+    kind: str
+    author_member_id: UUID | None = Field(
+        default=None, foreign_key="member.id"
+    )
+    body: str
+    data: dict[str, object] = Field(
+        default_factory=dict,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class PromptRequest(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("permission_mode IN ('read_only', 'workspace_write')"),
+        CheckConstraint(
+            "status IN "
+            "('waiting_for_owner', 'approved', 'declined', 'starting', "
+            "'running', 'needs_input', 'completed', 'failed', 'cancelled', "
+            "'interrupted')"
+        ),
+        UniqueConstraint("session_id", "request_key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    session_id: UUID = Field(
+        foreign_key="collaborationsession.id",
+        index=True,
+    )
+    request_key: str
+    requester_member_id: UUID = Field(foreign_key="member.id")
+    target_member_id: UUID = Field(foreign_key="member.id")
+    prompt: str
+    permission_mode: str
+    status: str = "waiting_for_owner"
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    decided_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
+class Idea(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("status IN ('draft', 'accepted', 'rejected')"),
+        UniqueConstraint("session_id", "idea_key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    session_id: UUID = Field(
+        foreign_key="collaborationsession.id",
+        index=True,
+    )
+    idea_key: str
+    author_member_id: UUID = Field(foreign_key="member.id")
+    title: str
+    body: str
+    status: str = "draft"
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    updated_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class EnvironmentPairing(SQLModel, table=True):
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    member_id: UUID = Field(foreign_key="member.id", index=True)
+    code_hash: str = Field(unique=True)
+    environment_id: UUID | None = Field(
+        default=None,
+        foreign_key="localenvironment.id",
+    )
+    expires_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    used_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
+class LocalEnvironment(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("platform IN ('windows', 'linux')"),
+        CheckConstraint(
+            "session_remaining IS NULL OR "
+            "(session_remaining >= 0 AND session_remaining <= 100)"
+        ),
+        CheckConstraint(
+            "weekly_remaining IS NULL OR "
+            "(weekly_remaining >= 0 AND weekly_remaining <= 100)"
+        ),
+    )
+    id: UUID = Field(primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    member_id: UUID = Field(foreign_key="member.id", index=True)
+    token_hash: str = Field(unique=True)
+    token_ciphertext: str
+    label: str
+    platform: str
+    capabilities: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    usage_sharing: bool = True
+    session_remaining: float | None = None
+    session_resets_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    weekly_remaining: float | None = None
+    weekly_resets_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    usage_checked_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    last_seen_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    revoked: bool = False
+
+
 class LoginSession(SQLModel, table=True):
     token_hash: str = Field(primary_key=True)
     member_id: UUID = Field(foreign_key="member.id", index=True)
@@ -629,6 +814,215 @@ def public_member(member: Member) -> PublicMember:
         email=member.email,
         role=member.role,
     )
+
+
+class CollaborationSessionCreate(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    session_key: PlanKey
+    title: Name
+    workflow: Literal["prompt", "structured"]
+    permission_mode: Literal["read_only", "workspace_write"]
+    participant_ids: list[UUID] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def valid_participants(self) -> Self:
+        if len(self.participant_ids) != len(set(self.participant_ids)):
+            raise ValueError("Each participant may appear once.")
+        return self
+
+
+class SessionMessageInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    event_key: PlanKey
+    body: Description
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if CREDENTIAL_PATTERN.search(self.body):
+            raise ValueError("Shared messages must not include credentials.")
+        return self
+
+
+class PromptRequestInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    request_key: PlanKey
+    target_member_id: UUID
+    prompt: Description
+    permission_mode: Literal["read_only", "workspace_write"]
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if CREDENTIAL_PATTERN.search(self.prompt):
+            raise ValueError("Shared prompts must not include credentials.")
+        return self
+
+
+class IdeaInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    idea_key: PlanKey
+    title: Name
+    body: Description
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if CREDENTIAL_PATTERN.search(f"{self.title}\n{self.body}"):
+            raise ValueError("Ideas must not include credentials.")
+        return self
+
+
+class IdeaStatusInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    status: Literal["draft", "accepted", "rejected"]
+
+
+class IdeaEdit(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    title: Name
+    body: Description
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if CREDENTIAL_PATTERN.search(f"{self.title}\n{self.body}"):
+            raise ValueError("Ideas must not include credentials.")
+        return self
+
+
+class CollaborationSessionSummary(SQLModel):
+    id: UUID
+    title: str
+    workflow: Literal["prompt", "structured"]
+    permission_mode: Literal["read_only", "workspace_write"]
+    status: Literal["active", "archived"]
+    created_by: PublicMember
+    participant_ids: list[UUID]
+    created_at: datetime
+    last_event_at: datetime | None
+
+
+class SessionEventView(SQLModel):
+    id: UUID
+    sequence: int
+    event_key: str
+    kind: Literal[
+        "message", "prompt_request", "prompt_status", "idea", "system"
+    ]
+    author: PublicMember | None
+    body: str
+    data: dict[str, object]
+    created_at: datetime
+
+
+class PromptRequestView(SQLModel):
+    id: UUID
+    request_key: str
+    requester: PublicMember
+    target: PublicMember
+    prompt: str
+    permission_mode: Literal["read_only", "workspace_write"]
+    status: Literal[
+        "waiting_for_owner",
+        "approved",
+        "declined",
+        "starting",
+        "running",
+        "needs_input",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+    ]
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class IdeaView(SQLModel):
+    id: UUID
+    author: PublicMember
+    title: str
+    body: str
+    status: Literal["draft", "accepted", "rejected"]
+    created_at: datetime
+    updated_at: datetime
+
+
+class CollaborationSessionView(SQLModel):
+    session: CollaborationSessionSummary
+    participants: list[PublicMember]
+    events: list[SessionEventView]
+    prompt_requests: list[PromptRequestView]
+    ideas: list[IdeaView]
+
+
+class EnvironmentPairingIssued(SQLModel):
+    code: str
+    expires_at: datetime
+
+
+class EnvironmentPairInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    code: str = Field(min_length=20, max_length=80)
+    environment_id: UUID
+    label: Name
+    platform: Literal["windows", "linux"]
+
+
+class EnvironmentCredentialIssued(SQLModel):
+    environment_id: UUID
+    token: str
+    member: PublicMember
+
+
+class EnvironmentHeartbeatInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    capabilities: list[Name] = Field(default_factory=list, max_length=20)
+    usage_sharing: bool = True
+    session_remaining: float | None = Field(default=None, ge=0, le=100)
+    session_resets_at: datetime | None = None
+    weekly_remaining: float | None = Field(default=None, ge=0, le=100)
+    weekly_resets_at: datetime | None = None
+    usage_checked_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def valid_usage(self) -> Self:
+        timestamps = (
+            self.session_resets_at,
+            self.weekly_resets_at,
+            self.usage_checked_at,
+        )
+        if any(
+            value is not None and value.tzinfo is None for value in timestamps
+        ):
+            raise ValueError("Usage timestamps must include a timezone.")
+        if not self.usage_sharing and any(
+            value is not None
+            for value in (
+                self.session_remaining,
+                self.session_resets_at,
+                self.weekly_remaining,
+                self.weekly_resets_at,
+                self.usage_checked_at,
+            )
+        ):
+            raise ValueError("Private usage reports must omit usage values.")
+        return self
+
+
+class LocalEnvironmentView(SQLModel):
+    id: UUID
+    member: PublicMember
+    label: str
+    platform: Literal["windows", "linux"]
+    connection: Literal["connected", "offline"]
+    capabilities: list[str]
+    usage_state: Literal[
+        "available", "low", "exhausted", "stale", "unknown", "private"
+    ]
+    session_remaining: float | None
+    session_resets_at: datetime | None
+    weekly_remaining: float | None
+    weekly_resets_at: datetime | None
+    usage_checked_at: datetime | None
+    last_seen_at: datetime
 
 
 class InviteInput(SQLModel):

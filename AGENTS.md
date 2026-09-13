@@ -7,7 +7,7 @@ Applies to this repository and its subdirectories only.
 - Read `docs/spec.md` for the approved scope and acceptance criteria, and `CONTEXT.md` for domain terms.
 - Inspect the implementation and all callers of the behavior being changed before choosing a fix. Reuse existing code before adding helpers or dependencies.
 - For transition work, read `.agents/skills/transitions-dev/SKILL.md` and use its matching recipe, hooks, and reduced-motion guard. Use transitions-polish when refining existing motion.
-- For UI changes, read `docs/linear-references.md`; match Linear's product typography, density, scrolling, and interaction behavior. Preserve keyboard access and reduced motion.
+- For UI changes, read `docs/linear-references.md` and ADR 0007. Use T3 Code's project/session composition with the project's neutral Linear-inspired typography, density, scrolling, and motion. Preserve keyboard access and reduced motion.
 - For architecture changes, read the relevant decision in `docs/adr/` and explain any proposed deviation.
 
 ## Implementation
@@ -17,6 +17,8 @@ Applies to this repository and its subdirectories only.
 - Backend: Python, FastAPI, SQLModel/Pydantic, PostgreSQL, and uv. Follow the backend section of the spec for concurrency, validation, and persistence.
 - MCP servers: use standalone FastMCP 3 (`from fastmcp import FastMCP`), constrained to major version 3.
 - Frontend: React/TypeScript, Tailwind CSS, and shadcn/ui; Electron is a thin Windows wrapper around the same interface.
+- Product shell: projects and sessions on the left, the active Prompt or Structured delivery session in the center, and participants, ideas, context, decisions, and usage on the right. Keep color limited to compact semantic status.
+- Local environments own Codex App Server, credentials, files, Git, terminals, and permission decisions. The shared service receives only approved prompts and normalized safe events over authenticated outbound connections.
 - Use shadcn/ui primitives whenever the registry provides the needed control or data display. This includes buttons, inputs, dialogs, tables, tabs, badges, avatars, and selects. Style those primitives with project tokens instead of rebuilding substitutes.
 - After `shadcn add`, point generated `cn` imports at `@/lib/utils` and use individual `@radix-ui/react-*` packages. Keep the unrelated `cn` and aggregate `radix-ui` packages out of the dependency list.
 - Keep the interface comfortably readable: use a 14px base size, reserve 12px for secondary metadata, and keep primary controls and table content at 13px or larger.
@@ -26,7 +28,7 @@ Applies to this repository and its subdirectories only.
 - Keep `backend/app/main.py` limited to application assembly. Put routes in `api/routes`, shared request dependencies in `api/deps.py`, configuration/database/security in `core`, and SQLModel tables and schemas in `models.py`.
 - Keep one backend application. Use direct SQLModel queries and ordinary functions; add a shared abstraction only when actual callers need it.
 - Make the smallest complete change for the assigned task. Keep unrelated refactors out of its diff and comments limited to non-obvious reasons or constraints.
-- Keep task claims, approvals, context revisions, and ownership checks authoritative on the server. Use database transactions and constraints for concurrency correctness.
+- Keep session commands, prompt approvals, task claims, context revisions, and ownership checks authoritative on the server. Use append-only ordering, database transactions, and constraints for concurrency correctness.
 - API and MCP entry points must enforce the same coordination rules. Validate external input and keep credentials out of source, context packages, and logs.
 - Use isolated branches/worktrees for implementation tasks. Make changes to shared contracts explicit and coordinate their impact on active work.
 - Agents report readiness for review; GitHub provides merge evidence. Preserve the distinction between reported progress, confirmed state, and unknown state.

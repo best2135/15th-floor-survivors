@@ -1,0 +1,219 @@
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from backend.app.main import app
+from tests.scenarios import setup_coordinator
+
+
+def join_member(coordinator: TestClient, name: str) -> TestClient:
+    email = f"{name.lower()}@example.com"
+    token = coordinator.post("/api/invitations", json={"email": email}).json()[
+        "token"
+    ]
+    client = TestClient(app, headers={"X-Requested-With": "workspace"})
+    response = client.post(
+        "/api/join",
+        json={
+            "token": token,
+            "name": name,
+            "password": f"secure password for {name.lower()}",
+        },
+    )
+    assert response.status_code == 201
+    return client
+
+
+def test_shared_session_messages_prompts_and_internal_ideas():
+    workspace = setup_coordinator()
+    coordinator = workspace.coordinator
+    alice = join_member(coordinator, "Alice")
+    bob = join_member(coordinator, "Bob")
+    members = coordinator.get("/api/workspace").json()["members"]
+    member_ids = {member["name"]: member["id"] for member in members}
+    payload = {
+        "session_key": "shared-room-v1",
+        "title": "Improve onboarding",
+        "workflow": "prompt",
+        "permission_mode": "workspace_write",
+        "participant_ids": [member_ids["Drew"], member_ids["Alice"]],
+    }
+    created = coordinator.post("/api/collaboration-sessions", json=payload)
+    assert created.status_code == 201, created.text
+    room = created.json()
+    session_id = room["session"]["id"]
+    assert room["session"]["workflow"] == "prompt"
+    assert [event["sequence"] for event in room["events"]] == [1]
+    assert (
+        coordinator.post(
+            "/api/collaboration-sessions", json=payload
+        ).status_code
+        == 200
+    )
+    assert (
+        coordinator.post(
+            "/api/collaboration-sessions",
+            json={**payload, "title": "Another room"},
+        ).status_code
+        == 409
+    )
+    assert (
+        bob.post(
+            f"/api/collaboration-sessions/{session_id}/messages",
+            json={"event_key": "bob-message", "body": "Can I join?"},
+        ).status_code
+        == 403
+    )
+    message = {
+        "event_key": "message-one",
+        "body": "Let us tighten the onboarding flow.",
+    }
+    assert (
+        alice.post(
+            f"/api/collaboration-sessions/{session_id}/messages",
+            json=message,
+        ).status_code
+        == 201
+    )
+    assert (
+        alice.post(
+            f"/api/collaboration-sessions/{session_id}/messages",
+            json=message,
+        ).status_code
+        == 200
+    )
+    assert (
+        alice.post(
+            f"/api/collaboration-sessions/{session_id}/messages",
+            json={**message, "body": "Different content."},
+        ).status_code
+        == 409
+    )
+    prompt = coordinator.post(
+        f"/api/collaboration-sessions/{session_id}/prompt-requests",
+        json={
+            "request_key": "review-onboarding",
+            "target_member_id": member_ids["Alice"],
+            "prompt": "Review the onboarding flow and propose a focused fix.",
+            "permission_mode": "read_only",
+        },
+    )
+    assert prompt.status_code == 201
+    prompt_id = prompt.json()["id"]
+    assert prompt.json()["status"] == "waiting_for_owner"
+    assert (
+        coordinator.post(
+            f"/api/prompt-requests/{prompt_id}/approve"
+        ).status_code
+        == 404
+    )
+    approved = alice.post(f"/api/prompt-requests/{prompt_id}/approve")
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+    assert (
+        alice.post(f"/api/prompt-requests/{prompt_id}/approve").status_code
+        == 200
+    )
+    assert (
+        alice.post(f"/api/prompt-requests/{prompt_id}/decline").status_code
+        == 409
+    )
+    idea = alice.post(
+        f"/api/collaboration-sessions/{session_id}/ideas",
+        json={
+            "idea_key": "guided-setup",
+            "title": "Guided setup",
+            "body": "Show project readiness before the first prompt.",
+        },
+    )
+    assert idea.status_code == 201
+    idea_id = idea.json()["id"]
+    edited = alice.patch(
+        f"/api/ideas/{idea_id}",
+        json={
+            "title": "Guided project setup",
+            "body": "Show repository readiness before the first prompt.",
+        },
+    )
+    assert edited.status_code == 200
+    assert (
+        bob.patch(
+            f"/api/ideas/{idea_id}",
+            json={"title": "Taken over", "body": "Another member edit."},
+        ).status_code
+        == 404
+    )
+    assert (
+        alice.post(
+            f"/api/ideas/{idea_id}/status", json={"status": "accepted"}
+        ).status_code
+        == 403
+    )
+    accepted = coordinator.post(
+        f"/api/ideas/{idea_id}/status", json={"status": "accepted"}
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["status"] == "accepted"
+    assert (
+        alice.patch(
+            f"/api/ideas/{idea_id}",
+            json={
+                "title": "Late edit",
+                "body": "Accepted ideas are immutable.",
+            },
+        ).status_code
+        == 409
+    )
+
+    def post_message(client, key):
+        return client.post(
+            f"/api/collaboration-sessions/{session_id}/messages",
+            json={"event_key": key, "body": f"Concurrent message {key}."},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(
+                lambda item: post_message(*item),
+                (
+                    (coordinator, f"parallel-{uuid4().hex[:8]}"),
+                    (alice, f"parallel-{uuid4().hex[:8]}"),
+                ),
+            )
+        )
+    assert [response.status_code for response in responses] == [201, 201]
+    detail = coordinator.get(
+        f"/api/collaboration-sessions/{session_id}"
+    ).json()
+    sequences = [event["sequence"] for event in detail["events"]]
+    assert sequences == list(range(1, len(sequences) + 1))
+    assert detail["ideas"][0]["status"] == "accepted"
+    assert detail["prompt_requests"][0]["status"] == "approved"
+    assert len(coordinator.get("/api/collaboration-sessions").json()) == 1
+
+
+def test_structured_session_rejects_agent_prompts():
+    workspace = setup_coordinator()
+    coordinator = workspace.coordinator
+    member = coordinator.get("/api/workspace").json()["current_member"]
+    created = coordinator.post(
+        "/api/collaboration-sessions",
+        json={
+            "session_key": "structured-room-v1",
+            "title": "Structured release",
+            "workflow": "structured",
+            "permission_mode": "workspace_write",
+            "participant_ids": [member["id"]],
+        },
+    ).json()
+    response = coordinator.post(
+        f"/api/collaboration-sessions/{created['session']['id']}/prompt-requests",
+        json={
+            "request_key": "hidden-prompt",
+            "target_member_id": member["id"],
+            "prompt": "Skip structured delivery.",
+            "permission_mode": "workspace_write",
+        },
+    )
+    assert response.status_code == 409

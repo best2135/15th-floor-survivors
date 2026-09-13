@@ -17,6 +17,86 @@ export type Invitation = {
   expires_at: string;
 };
 
+export type CollaborationSessionSummary = {
+  id: string;
+  title: string;
+  workflow: "prompt" | "structured";
+  permission_mode: "read_only" | "workspace_write";
+  status: "active" | "archived";
+  created_by: Member;
+  participant_ids: string[];
+  created_at: string;
+  last_event_at: string | null;
+};
+
+export type SessionEvent = {
+  id: string;
+  sequence: number;
+  event_key: string;
+  kind: "message" | "prompt_request" | "prompt_status" | "idea" | "system";
+  author: Member | null;
+  body: string;
+  data: Record<string, unknown>;
+  created_at: string;
+};
+
+export type PromptRequest = {
+  id: string;
+  request_key: string;
+  requester: Member;
+  target: Member;
+  prompt: string;
+  permission_mode: "read_only" | "workspace_write";
+  status:
+    | "waiting_for_owner"
+    | "approved"
+    | "declined"
+    | "starting"
+    | "running"
+    | "needs_input"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "interrupted";
+  created_at: string;
+  decided_at: string | null;
+};
+
+export type SessionIdea = {
+  id: string;
+  author: Member;
+  title: string;
+  body: string;
+  status: "draft" | "accepted" | "rejected";
+  created_at: string;
+  updated_at: string;
+};
+
+export type CollaborationSession = {
+  session: CollaborationSessionSummary;
+  participants: Member[];
+  events: SessionEvent[];
+  prompt_requests: PromptRequest[];
+  ideas: SessionIdea[];
+};
+
+export type LocalEnvironment = {
+  id: string;
+  member: Member;
+  label: string;
+  platform: "windows" | "linux";
+  connection: "connected" | "offline";
+  capabilities: string[];
+  usage_state:
+    "available" | "low" | "exhausted" | "stale" | "unknown" | "private";
+  session_remaining: number | null;
+  session_resets_at: string | null;
+  weekly_remaining: number | null;
+  weekly_resets_at: string | null;
+  usage_checked_at: string | null;
+  last_seen_at: string;
+};
+
 export type ContextPackage = {
   id: string;
   revision: number;

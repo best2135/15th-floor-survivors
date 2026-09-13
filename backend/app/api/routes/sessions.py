@@ -1,0 +1,578 @@
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Response
+from sqlalchemy import func
+from sqlmodel import Session, col, select
+
+from backend.app.api.deps import Coordinator, CurrentMember, Db
+from backend.app.models import (
+    CollaborationSession,
+    CollaborationSessionCreate,
+    CollaborationSessionSummary,
+    CollaborationSessionView,
+    Idea,
+    IdeaEdit,
+    IdeaInput,
+    IdeaStatusInput,
+    IdeaView,
+    Member,
+    PromptRequest,
+    PromptRequestInput,
+    PromptRequestView,
+    SessionEvent,
+    SessionEventView,
+    SessionMessageInput,
+    SessionParticipant,
+    Workspace,
+    now,
+    public_member,
+)
+
+router = APIRouter(tags=["sessions"])
+
+
+def session_record(
+    db: Session,
+    session_id: UUID,
+    workspace_id: int,
+    *,
+    lock: bool = False,
+) -> CollaborationSession:
+    statement = select(CollaborationSession).where(
+        CollaborationSession.id == session_id,
+        CollaborationSession.workspace_id == workspace_id,
+    )
+    if lock:
+        statement = statement.with_for_update()
+    record = db.exec(statement).first()
+    if record is None:
+        raise HTTPException(404, "Session not found.")
+    return record
+
+
+def participant_ids(db: Session, session_id: UUID) -> list[UUID]:
+    return list(
+        db.exec(
+            select(SessionParticipant.member_id).where(
+                SessionParticipant.session_id == session_id
+            )
+        ).all()
+    )
+
+
+def require_participant(
+    db: Session,
+    session_id: UUID,
+    member_id: UUID,
+) -> None:
+    if db.get(SessionParticipant, (session_id, member_id)) is None:
+        raise HTTPException(403, "Join this session before contributing.")
+
+
+def event_view(db: Session, event: SessionEvent) -> dict:
+    author = (
+        db.get(Member, event.author_member_id)
+        if event.author_member_id
+        else None
+    )
+    return {
+        "id": event.id,
+        "sequence": event.sequence,
+        "event_key": event.event_key,
+        "kind": event.kind,
+        "author": public_member(author) if author else None,
+        "body": event.body,
+        "data": event.data,
+        "created_at": event.created_at,
+    }
+
+
+def prompt_view(db: Session, prompt: PromptRequest) -> dict:
+    requester = db.get(Member, prompt.requester_member_id)
+    target = db.get(Member, prompt.target_member_id)
+    if requester is None or target is None:
+        raise HTTPException(409, "Prompt participants are unavailable.")
+    return {
+        "id": prompt.id,
+        "request_key": prompt.request_key,
+        "requester": public_member(requester),
+        "target": public_member(target),
+        "prompt": prompt.prompt,
+        "permission_mode": prompt.permission_mode,
+        "status": prompt.status,
+        "created_at": prompt.created_at,
+        "decided_at": prompt.decided_at,
+    }
+
+
+def idea_view(db: Session, idea: Idea) -> dict:
+    author = db.get(Member, idea.author_member_id)
+    if author is None:
+        raise HTTPException(409, "Idea author is unavailable.")
+    return {
+        "id": idea.id,
+        "author": public_member(author),
+        "title": idea.title,
+        "body": idea.body,
+        "status": idea.status,
+        "created_at": idea.created_at,
+        "updated_at": idea.updated_at,
+    }
+
+
+def session_summary(db: Session, record: CollaborationSession) -> dict:
+    creator = db.get(Member, record.created_by_id)
+    if creator is None:
+        raise HTTPException(409, "Session creator is unavailable.")
+    last_event_at = db.exec(
+        select(func.max(SessionEvent.created_at)).where(
+            SessionEvent.session_id == record.id
+        )
+    ).one()
+    return {
+        "id": record.id,
+        "title": record.title,
+        "workflow": record.workflow,
+        "permission_mode": record.permission_mode,
+        "status": record.status,
+        "created_by": public_member(creator),
+        "participant_ids": participant_ids(db, record.id),
+        "created_at": record.created_at,
+        "last_event_at": last_event_at,
+    }
+
+
+def session_view(db: Session, record: CollaborationSession) -> dict:
+    members = [
+        db.get(Member, member_id)
+        for member_id in participant_ids(db, record.id)
+    ]
+    events = db.exec(
+        select(SessionEvent)
+        .where(SessionEvent.session_id == record.id)
+        .order_by(col(SessionEvent.sequence))
+    ).all()
+    prompts = db.exec(
+        select(PromptRequest)
+        .where(PromptRequest.session_id == record.id)
+        .order_by(col(PromptRequest.created_at))
+    ).all()
+    ideas = db.exec(
+        select(Idea)
+        .where(Idea.session_id == record.id)
+        .order_by(col(Idea.created_at).desc())
+    ).all()
+    return {
+        "session": session_summary(db, record),
+        "participants": [
+            public_member(member) for member in members if member
+        ],
+        "events": [event_view(db, event) for event in events],
+        "prompt_requests": [prompt_view(db, prompt) for prompt in prompts],
+        "ideas": [idea_view(db, idea) for idea in ideas],
+    }
+
+
+def append_event(
+    db: Session,
+    record: CollaborationSession,
+    *,
+    event_key: str,
+    kind: str,
+    body: str,
+    author_member_id: UUID | None,
+    data: dict[str, object] | None = None,
+) -> tuple[SessionEvent, bool]:
+    existing = db.exec(
+        select(SessionEvent).where(
+            SessionEvent.session_id == record.id,
+            SessionEvent.event_key == event_key,
+        )
+    ).first()
+    payload = data or {}
+    if existing is not None:
+        if (
+            existing.kind != kind
+            or existing.body != body
+            or existing.author_member_id != author_member_id
+            or existing.data != payload
+        ):
+            raise HTTPException(409, "This event key has other content.")
+        return existing, False
+    sequence = db.exec(
+        select(func.max(SessionEvent.sequence)).where(
+            SessionEvent.session_id == record.id
+        )
+    ).one()
+    event = SessionEvent(
+        session_id=record.id,
+        sequence=(sequence or 0) + 1,
+        event_key=event_key,
+        kind=kind,
+        author_member_id=author_member_id,
+        body=body,
+        data=payload,
+    )
+    db.add(event)
+    db.flush()
+    return event, True
+
+
+@router.get(
+    "/api/collaboration-sessions",
+    response_model=list[CollaborationSessionSummary],
+)
+def list_sessions(member: CurrentMember, db: Db):
+    records = db.exec(
+        select(CollaborationSession)
+        .where(CollaborationSession.workspace_id == member.workspace_id)
+        .order_by(col(CollaborationSession.created_at).desc())
+    ).all()
+    return [session_summary(db, record) for record in records]
+
+
+@router.post(
+    "/api/collaboration-sessions",
+    response_model=CollaborationSessionView,
+    status_code=201,
+)
+def create_session(
+    data: CollaborationSessionCreate,
+    response: Response,
+    member: CurrentMember,
+    db: Db,
+):
+    db.exec(
+        select(Workspace)
+        .where(Workspace.id == member.workspace_id)
+        .with_for_update()
+    ).one()
+    existing = db.exec(
+        select(CollaborationSession).where(
+            CollaborationSession.workspace_id == member.workspace_id,
+            CollaborationSession.session_key == data.session_key,
+        )
+    ).first()
+    if existing is not None:
+        summary = session_summary(db, existing)
+        if (
+            existing.title != data.title
+            or existing.workflow != data.workflow
+            or existing.permission_mode != data.permission_mode
+            or set(summary["participant_ids"]) != set(data.participant_ids)
+        ):
+            raise HTTPException(409, "This session key has other content.")
+        response.status_code = 200
+        return session_view(db, existing)
+    if member.id not in data.participant_ids:
+        raise HTTPException(422, "The session creator must participate.")
+    members = db.exec(
+        select(Member).where(
+            Member.workspace_id == member.workspace_id,
+            col(Member.id).in_(data.participant_ids),
+        )
+    ).all()
+    if {item.id for item in members} != set(data.participant_ids):
+        raise HTTPException(
+            422, "Every participant must be a workspace member."
+        )
+    record = CollaborationSession(
+        workspace_id=member.workspace_id,
+        session_key=data.session_key,
+        title=data.title,
+        workflow=data.workflow,
+        permission_mode=data.permission_mode,
+        created_by_id=member.id,
+    )
+    db.add(record)
+    db.flush()
+    for participant_id in data.participant_ids:
+        db.add(
+            SessionParticipant(
+                session_id=record.id,
+                member_id=participant_id,
+            )
+        )
+    append_event(
+        db,
+        record,
+        event_key="session-created",
+        kind="system",
+        body=f"{member.name} created this {data.workflow} session.",
+        author_member_id=member.id,
+    )
+    db.commit()
+    db.refresh(record)
+    return session_view(db, record)
+
+
+@router.get(
+    "/api/collaboration-sessions/{session_id}",
+    response_model=CollaborationSessionView,
+)
+def get_session(session_id: UUID, member: CurrentMember, db: Db):
+    return session_view(
+        db,
+        session_record(db, session_id, member.workspace_id),
+    )
+
+
+@router.post(
+    "/api/collaboration-sessions/{session_id}/messages",
+    response_model=SessionEventView,
+    status_code=201,
+)
+def create_message(
+    session_id: UUID,
+    data: SessionMessageInput,
+    response: Response,
+    member: CurrentMember,
+    db: Db,
+):
+    record = session_record(db, session_id, member.workspace_id, lock=True)
+    require_participant(db, record.id, member.id)
+    event, created = append_event(
+        db,
+        record,
+        event_key=data.event_key,
+        kind="message",
+        body=data.body,
+        author_member_id=member.id,
+    )
+    if not created:
+        response.status_code = 200
+    db.commit()
+    db.refresh(event)
+    return event_view(db, event)
+
+
+@router.post(
+    "/api/collaboration-sessions/{session_id}/prompt-requests",
+    response_model=PromptRequestView,
+    status_code=201,
+)
+def create_prompt_request(
+    session_id: UUID,
+    data: PromptRequestInput,
+    response: Response,
+    member: CurrentMember,
+    db: Db,
+):
+    record = session_record(db, session_id, member.workspace_id, lock=True)
+    require_participant(db, record.id, member.id)
+    require_participant(db, record.id, data.target_member_id)
+    if record.workflow != "prompt":
+        raise HTTPException(409, "Agent prompts belong in a Prompt session.")
+    existing = db.exec(
+        select(PromptRequest).where(
+            PromptRequest.session_id == record.id,
+            PromptRequest.request_key == data.request_key,
+        )
+    ).first()
+    if existing is not None:
+        if (
+            existing.requester_member_id != member.id
+            or existing.target_member_id != data.target_member_id
+            or existing.prompt != data.prompt
+            or existing.permission_mode != data.permission_mode
+        ):
+            raise HTTPException(409, "This prompt key has other content.")
+        response.status_code = 200
+        return prompt_view(db, existing)
+    prompt = PromptRequest(
+        session_id=record.id,
+        request_key=data.request_key,
+        requester_member_id=member.id,
+        target_member_id=data.target_member_id,
+        prompt=data.prompt,
+        permission_mode=data.permission_mode,
+    )
+    db.add(prompt)
+    db.flush()
+    append_event(
+        db,
+        record,
+        event_key=f"prompt-{data.request_key}",
+        kind="prompt_request",
+        body=data.prompt,
+        author_member_id=member.id,
+        data={
+            "prompt_request_id": str(prompt.id),
+            "target_member_id": str(data.target_member_id),
+            "permission_mode": data.permission_mode,
+        },
+    )
+    db.commit()
+    db.refresh(prompt)
+    return prompt_view(db, prompt)
+
+
+def decide_prompt(
+    db: Session,
+    prompt_id: UUID,
+    member: Member,
+    status: str,
+) -> PromptRequest:
+    prompt = db.exec(
+        select(PromptRequest)
+        .where(PromptRequest.id == prompt_id)
+        .with_for_update()
+    ).first()
+    if prompt is None or prompt.target_member_id != member.id:
+        raise HTTPException(404, "Prompt request not found for this owner.")
+    record = session_record(
+        db, prompt.session_id, member.workspace_id, lock=True
+    )
+    if prompt.status == status:
+        return prompt
+    if prompt.status != "waiting_for_owner":
+        raise HTTPException(409, "This prompt request is already decided.")
+    prompt.status = status
+    prompt.decided_at = now()
+    db.add(prompt)
+    append_event(
+        db,
+        record,
+        event_key=f"prompt-{prompt.id}-{status}",
+        kind="prompt_status",
+        body=f"{member.name} {status} the prompt request.",
+        author_member_id=member.id,
+        data={"prompt_request_id": str(prompt.id), "status": status},
+    )
+    db.commit()
+    db.refresh(prompt)
+    return prompt
+
+
+@router.post(
+    "/api/prompt-requests/{prompt_id}/approve",
+    response_model=PromptRequestView,
+)
+def approve_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
+    return prompt_view(db, decide_prompt(db, prompt_id, member, "approved"))
+
+
+@router.post(
+    "/api/prompt-requests/{prompt_id}/decline",
+    response_model=PromptRequestView,
+)
+def decline_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
+    return prompt_view(db, decide_prompt(db, prompt_id, member, "declined"))
+
+
+@router.post(
+    "/api/collaboration-sessions/{session_id}/ideas",
+    response_model=IdeaView,
+    status_code=201,
+)
+def create_idea(
+    session_id: UUID,
+    data: IdeaInput,
+    response: Response,
+    member: CurrentMember,
+    db: Db,
+):
+    record = session_record(db, session_id, member.workspace_id, lock=True)
+    require_participant(db, record.id, member.id)
+    existing = db.exec(
+        select(Idea).where(
+            Idea.session_id == record.id,
+            Idea.idea_key == data.idea_key,
+        )
+    ).first()
+    if existing is not None:
+        if (
+            existing.author_member_id != member.id
+            or existing.title != data.title
+            or existing.body != data.body
+        ):
+            raise HTTPException(409, "This idea key has other content.")
+        response.status_code = 200
+        return idea_view(db, existing)
+    idea = Idea(
+        session_id=record.id,
+        idea_key=data.idea_key,
+        author_member_id=member.id,
+        title=data.title,
+        body=data.body,
+    )
+    db.add(idea)
+    db.flush()
+    append_event(
+        db,
+        record,
+        event_key=f"idea-{data.idea_key}",
+        kind="idea",
+        body=f"{member.name} added the idea “{data.title}”.",
+        author_member_id=member.id,
+        data={"idea_id": str(idea.id), "status": idea.status},
+    )
+    db.commit()
+    db.refresh(idea)
+    return idea_view(db, idea)
+
+
+@router.patch("/api/ideas/{idea_id}", response_model=IdeaView)
+def edit_idea(
+    idea_id: UUID,
+    data: IdeaEdit,
+    member: CurrentMember,
+    db: Db,
+):
+    idea = db.exec(
+        select(Idea).where(Idea.id == idea_id).with_for_update()
+    ).first()
+    record = (
+        session_record(db, idea.session_id, member.workspace_id, lock=True)
+        if idea
+        else None
+    )
+    if idea is None or record is None or idea.author_member_id != member.id:
+        raise HTTPException(404, "Editable idea not found.")
+    if idea.status != "draft":
+        raise HTTPException(409, "Only draft ideas can be edited.")
+    idea.title = data.title
+    idea.body = data.body
+    idea.updated_at = now()
+    db.add(idea)
+    db.commit()
+    db.refresh(idea)
+    return idea_view(db, idea)
+
+
+@router.post("/api/ideas/{idea_id}/status", response_model=IdeaView)
+def update_idea_status(
+    idea_id: UUID,
+    data: IdeaStatusInput,
+    coordinator: Coordinator,
+    db: Db,
+):
+    idea = db.exec(
+        select(Idea).where(Idea.id == idea_id).with_for_update()
+    ).first()
+    record = (
+        session_record(
+            db, idea.session_id, coordinator.workspace_id, lock=True
+        )
+        if idea
+        else None
+    )
+    if idea is None or record is None:
+        raise HTTPException(404, "Idea not found.")
+    if idea.status == data.status:
+        return idea_view(db, idea)
+    idea.status = data.status
+    idea.updated_at = now()
+    db.add(idea)
+    append_event(
+        db,
+        record,
+        event_key=f"idea-{idea.id}-{data.status}",
+        kind="idea",
+        body=f"{coordinator.name} marked “{idea.title}” {data.status}.",
+        author_member_id=coordinator.id,
+        data={"idea_id": str(idea.id), "status": data.status},
+    )
+    db.commit()
+    db.refresh(idea)
+    return idea_view(db, idea)

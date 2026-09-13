@@ -1,7 +1,8 @@
 # Team workspace
 
-Private coordination for a three-person team using Linear, GitHub, and
-member-owned Codex work sessions.
+Private collaborative Codex workspace for a three-person team using local
+agent environments, shared Prompt sessions, Structured delivery, Linear, and
+GitHub.
 
 ## Run locally
 
@@ -58,6 +59,32 @@ Passwords use Argon2 through pwdlib. Opaque sessions are stored hashed in Postgr
 Self-service password recovery and a managed identity provider are not implemented. Workspace operators must arrange recovery before production use; do not expose a password-reset endpoint without a verified recovery channel. Expired auth records can be removed operationally; automated retention is deferred for this three-person slice.
 
 Read [AGENTS.md](AGENTS.md) for repository rules, [the spec](docs/spec.md) for scope, and [the auth decision](docs/adr/0004-private-workspace-authentication.md) for trade-offs.
+
+## Collaborative sessions
+
+Use **New session** to choose Prompt session or Structured delivery, execution
+intent, and participants. Prompt sessions provide the shared timeline, explicit
+owner-targeted Codex requests, and internal ideas. Ideas remain inside the
+workspace and never publish directly to Linear.
+
+From a session's People panel, choose **Pair my Codex**. On the owning computer,
+run:
+
+```sh
+uv run python -m backend.environment pair --server https://workspace.example.com --label "My Windows PC"
+```
+
+Enter the single-use code when prompted. The environment credential is stored
+in the OS credential store. Refresh normalized presence and Codex usage with:
+
+```sh
+uv run python -m backend.environment heartbeat --server https://workspace.example.com
+```
+
+Use `--private-usage` to report presence while showing usage as Private. The
+heartbeat sends remaining percentages and reset times only; Codex account IDs,
+plan type, credits, and authentication remain local. Continuous outbound
+connections and prompt execution are the next implementation slice.
 
 ## Codex work sessions
 
