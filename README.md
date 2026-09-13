@@ -81,6 +81,17 @@ the FastAPI service cannot read the embedded origin. Shared prompt dispatch and
 approval relay still use the transitional connector below until the T3 RPC
 bridge replaces it.
 
+From a shared Session, choose **Open agent workspace**. To list and link that
+Session to one of the member's existing T3 threads, issue a local scoped token
+and paste it into the bridge field:
+
+```sh
+npx t3@0.0.40 auth session issue --ttl 8h --label "15th Floor" --token-only
+```
+
+The token is held in browser session storage and the Session-to-thread mapping
+is local to that device. Neither is sent to FastAPI.
+
 From a session's People panel, choose **Pair my Codex**. On the owning computer,
 run:
 

@@ -59,6 +59,7 @@ export default function App() {
   );
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [sourceIdea, setSourceIdea] = useState<SessionIdea | null>(null);
+  const [agentSessionId, setAgentSessionId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -100,6 +101,9 @@ export default function App() {
   const coordinator = workspace.current_member.role === "coordinator";
   const selectedSession = sessions.find(
     (session) => session.id === selectedSessionId,
+  );
+  const agentSession = sessions.find(
+    (session) => session.id === agentSessionId,
   );
   const pageName =
     page === "session"
@@ -181,7 +185,10 @@ export default function App() {
           variant="ghost"
           className={`nav-item ${page === "agent" ? "active" : ""}`}
           aria-current={page === "agent" ? "page" : undefined}
-          onClick={() => setPage("agent")}
+          onClick={() => {
+            setAgentSessionId(null);
+            setPage("agent");
+          }}
         >
           <TerminalSquare size={16} /> Agent workspace
         </Button>
@@ -257,13 +264,17 @@ export default function App() {
             </p>
           )}
           {page === "agent" ? (
-            <AgentWorkspace />
+            <AgentWorkspace session={agentSession} />
           ) : page === "session" && selectedSessionId ? (
             <SessionRoom
               sessionId={selectedSessionId}
               workspace={workspace}
               coordinator={coordinator}
               onOpenDelivery={() => setPage("plans")}
+              onOpenAgent={() => {
+                setAgentSessionId(selectedSessionId);
+                setPage("agent");
+              }}
               onStartFromIdea={(idea) => {
                 setSourceIdea(idea);
                 setNewSessionOpen(true);

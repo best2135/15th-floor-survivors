@@ -7,6 +7,7 @@ import {
   Loader2,
   MessageSquareText,
   Send,
+  TerminalSquare,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -61,12 +62,14 @@ export function SessionRoom({
   workspace,
   coordinator,
   onOpenDelivery,
+  onOpenAgent,
   onStartFromIdea,
 }: {
   sessionId: string;
   workspace: Workspace;
   coordinator: boolean;
   onOpenDelivery: () => void;
+  onOpenAgent: () => void;
   onStartFromIdea: (idea: SessionIdea) => void;
 }) {
   const [detail, setDetail] = useState<CollaborationSession | null>(null);
@@ -347,20 +350,25 @@ export function SessionRoom({
               </div>
             )}
           </div>
-          {detail.session.workflow === "prompt" && coordinator ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy}
-              onClick={openPromotion}
-            >
-              Promote to structured <ChevronRight size={14} />
+          <div className="session-header-actions">
+            <Button variant="ghost" size="sm" onClick={onOpenAgent}>
+              <TerminalSquare size={14} /> Open agent workspace
             </Button>
-          ) : detail.session.workflow === "structured" ? (
-            <Button variant="secondary" size="sm" onClick={onOpenDelivery}>
-              Open delivery workspace <ChevronRight size={14} />
-            </Button>
-          ) : null}
+            {detail.session.workflow === "prompt" && coordinator ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={openPromotion}
+              >
+                Promote to structured <ChevronRight size={14} />
+              </Button>
+            ) : detail.session.workflow === "structured" ? (
+              <Button variant="secondary" size="sm" onClick={onOpenDelivery}>
+                Open delivery workspace <ChevronRight size={14} />
+              </Button>
+            ) : null}
+          </div>
         </header>
         {detail.warnings.length > 0 && detail.session.workflow === "prompt" && (
           <div className="promotion-warning" role="status">

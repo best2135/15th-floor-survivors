@@ -1269,7 +1269,7 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     fullPage: true,
   });
 
-  await page.getByRole("button", { name: "Agent workspace" }).click();
+  await page.getByRole("button", { name: "Open agent workspace" }).click();
   await expect(
     page.getByRole("heading", { name: "Agent workspace" }),
   ).toBeVisible();
@@ -1284,8 +1284,63 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   await expect(
     page.locator('iframe[title="Local T3 Code agent workspace"]'),
   ).toHaveAttribute("src", "http://localhost:41235");
+  await page.route(
+    "http://localhost:41235/.well-known/t3/environment",
+    async (route) => {
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ environmentId: "environment-1" }),
+      });
+    },
+  );
+  await page.route(
+    "http://localhost:41235/api/orchestration/snapshot",
+    async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization",
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({
+          projects: [{ id: "project-1", title: "15th-floor" }],
+          threads: [
+            {
+              id: "thread-1",
+              projectId: "project-1",
+              title: "Frontend cleanup",
+            },
+          ],
+        }),
+      });
+    },
+  );
+  await page.getByLabel("T3 bridge token").fill("local-only-token");
+  await page.getByRole("button", { name: "Link T3 API" }).click();
+  await page.getByRole("combobox", { name: "T3 thread" }).click();
+  await page
+    .getByRole("option", { name: "Frontend cleanup · 15th-floor" })
+    .click();
+  await page.getByRole("button", { name: "Link session" }).click();
+  await expect(page.getByText("Session linked")).toBeVisible();
+  await expect(
+    page.locator('iframe[title="Local T3 Code agent workspace"]'),
+  ).toHaveAttribute("src", "http://localhost:41235/environment-1/thread-1");
+  const localLinks = await page.evaluate(() =>
+    localStorage.getItem("team-workspace:t3-thread-links"),
+  );
+  expect(localLinks).toContain("thread-1");
+  expect(localLinks).not.toContain("local-only-token");
   await page.screenshot({
-    path: test.info().outputPath("agent-workspace.png"),
+    path: test.info().outputPath("linked-agent-workspace.png"),
     fullPage: true,
   });
 });
