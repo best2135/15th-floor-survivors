@@ -1,3 +1,4 @@
+import re
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
@@ -27,12 +28,19 @@ from backend.app.models import (
     SessionEventView,
     SessionMessageInput,
     SessionParticipant,
+    SessionPromotion,
+    SessionPromotionInput,
     Workspace,
     now,
     public_member,
 )
 
 router = APIRouter(tags=["sessions"])
+
+SHARED_CHANGE = re.compile(
+    r"\b(api|contract|schema|migration|database|dependency|shared type)\b",
+    re.IGNORECASE,
+)
 
 
 def session_record(
@@ -151,6 +159,44 @@ def permission_view(db: Session, request: AgentPermissionRequest) -> dict:
     }
 
 
+def promotion_view(db: Session, promotion: SessionPromotion) -> dict:
+    member = db.get(Member, promotion.promoted_by_id)
+    if member is None:
+        raise HTTPException(409, "Promotion owner is unavailable.")
+    return {
+        "promoted_by": public_member(member),
+        "event_ids": [UUID(item) for item in promotion.event_ids],
+        "idea_ids": [UUID(item) for item in promotion.idea_ids],
+        "context": promotion.context,
+        "created_at": promotion.created_at,
+    }
+
+
+def session_warnings(
+    record: CollaborationSession,
+    prompts: list[PromptRequest],
+) -> list[str]:
+    if record.workflow != "prompt":
+        return []
+    warnings = []
+    if len({prompt.target_member_id for prompt in prompts}) > 1:
+        warnings.append("Work spans more than one agent owner.")
+    write_prompts = [
+        prompt
+        for prompt in prompts
+        if prompt.permission_mode == "workspace_write"
+    ]
+    if len(write_prompts) > 1:
+        warnings.append(
+            "Multiple write requests may need coordinated delivery."
+        )
+    if any(SHARED_CHANGE.search(prompt.prompt) for prompt in prompts):
+        warnings.append(
+            "The discussion may change a shared contract or dependency."
+        )
+    return warnings
+
+
 def session_summary(db: Session, record: CollaborationSession) -> dict:
     creator = db.get(Member, record.created_by_id)
     if creator is None:
@@ -207,6 +253,7 @@ def session_view(db: Session, record: CollaborationSession) -> dict:
         .where(Idea.session_id == record.id)
         .order_by(col(Idea.created_at).desc())
     ).all()
+    promotion = db.get(SessionPromotion, record.id)
     return {
         "session": session_summary(db, record),
         "participants": [
@@ -218,6 +265,8 @@ def session_view(db: Session, record: CollaborationSession) -> dict:
             permission_view(db, request) for request in permissions
         ],
         "ideas": [idea_view(db, idea) for idea in ideas],
+        "promotion": promotion_view(db, promotion) if promotion else None,
+        "warnings": session_warnings(record, list(prompts)),
     }
 
 
@@ -608,6 +657,7 @@ def cancel_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
 )
 def promote_session(
     session_id: UUID,
+    data: SessionPromotionInput,
     coordinator: Coordinator,
     db: Db,
 ):
@@ -617,7 +667,17 @@ def promote_session(
         coordinator.workspace_id,
         lock=True,
     )
+    existing = db.get(SessionPromotion, record.id)
+    selected_event_ids = [str(item) for item in data.event_ids]
+    selected_idea_ids = [str(item) for item in data.idea_ids]
     if record.workflow == "structured":
+        if existing is not None and (
+            existing.event_ids != selected_event_ids
+            or existing.idea_ids != selected_idea_ids
+        ):
+            raise HTTPException(
+                409, "This session used another promotion context."
+            )
         return session_view(db, record)
     unsettled = db.exec(
         select(PromptRequest.id).where(
@@ -638,8 +698,64 @@ def promote_session(
         raise HTTPException(
             409, "Settle active prompt requests before promotion."
         )
+    events = db.exec(
+        select(SessionEvent)
+        .where(
+            SessionEvent.session_id == record.id,
+            col(SessionEvent.id).in_(data.event_ids),
+        )
+        .order_by(col(SessionEvent.sequence))
+    ).all()
+    if len(events) != len(data.event_ids) or any(
+        event.kind not in {"message", "prompt_request", "agent_message"}
+        for event in events
+    ):
+        raise HTTPException(422, "Select shared messages from this session.")
+    ideas = db.exec(
+        select(Idea).where(
+            Idea.session_id == record.id,
+            col(Idea.id).in_(data.idea_ids),
+        )
+    ).all()
+    if len(ideas) != len(data.idea_ids) or any(
+        idea.status != "accepted" for idea in ideas
+    ):
+        raise HTTPException(422, "Select accepted ideas from this session.")
+    messages = []
+    for event in events:
+        author = (
+            db.get(Member, event.author_member_id)
+            if event.author_member_id
+            else None
+        )
+        messages.append(
+            {
+                "kind": event.kind,
+                "author": author.name if author else "Workspace",
+                "body": event.body,
+            }
+        )
+    idea_context = []
+    for idea in ideas:
+        author = db.get(Member, idea.author_member_id)
+        if author is None:
+            raise HTTPException(409, "Idea author is unavailable.")
+        idea_context.append(
+            {"title": idea.title, "body": idea.body, "author": author.name}
+        )
+    promotion = SessionPromotion(
+        session_id=record.id,
+        promoted_by_id=coordinator.id,
+        event_ids=selected_event_ids,
+        idea_ids=selected_idea_ids,
+        context={
+            "messages": messages,
+            "ideas": idea_context,
+        },
+    )
     record.workflow = "structured"
     db.add(record)
+    db.add(promotion)
     append_event(
         db,
         record,

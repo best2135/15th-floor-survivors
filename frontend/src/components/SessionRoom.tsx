@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Bot,
   Check,
   ChevronRight,
@@ -13,6 +14,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -70,6 +78,9 @@ export function SessionRoom({
   const [ideaBody, setIdeaBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [promotionOpen, setPromotionOpen] = useState(false);
+  const [promotionEvents, setPromotionEvents] = useState<string[]>([]);
+  const [promotionIdeas, setPromotionIdeas] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     const [session, nextEnvironments] = await Promise.all([
@@ -192,14 +203,32 @@ export function SessionRoom({
         await api<CollaborationSession>(
           `/collaboration-sessions/${sessionId}/promote`,
           "POST",
-          {},
+          { event_ids: promotionEvents, idea_ids: promotionIdeas },
         ),
       );
+      setPromotionOpen(false);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function openPromotion() {
+    if (!detail) return;
+    setPromotionEvents(
+      detail.events
+        .filter((event) =>
+          ["message", "prompt_request", "agent_message"].includes(event.kind),
+        )
+        .map((event) => event.id),
+    );
+    setPromotionIdeas(
+      detail.ideas
+        .filter((idea) => idea.status === "accepted")
+        .map((idea) => idea.id),
+    );
+    setPromotionOpen(true);
   }
 
   async function decidePermission(
@@ -308,7 +337,7 @@ export function SessionRoom({
               variant="secondary"
               size="sm"
               disabled={busy}
-              onClick={promoteSession}
+              onClick={openPromotion}
             >
               Promote to structured <ChevronRight size={14} />
             </Button>
@@ -318,6 +347,15 @@ export function SessionRoom({
             </Button>
           ) : null}
         </header>
+        {detail.warnings.length > 0 && detail.session.workflow === "prompt" && (
+          <div className="promotion-warning" role="status">
+            <AlertTriangle size={15} />
+            <div>
+              <strong>Structured delivery may fit this work</strong>
+              <span>{detail.warnings.join(" ")}</span>
+            </div>
+          </div>
+        )}
         <div className="session-timeline" aria-live="polite">
           {detail.events.map((event) => (
             <TimelineEvent
@@ -552,6 +590,97 @@ export function SessionRoom({
           </div>
         </section>
       </aside>
+      <Dialog open={promotionOpen} onOpenChange={setPromotionOpen}>
+        <DialogContent className="promotion-dialog">
+          <DialogHeader>
+            <DialogTitle>Promote to Structured delivery</DialogTitle>
+            <DialogDescription>
+              Select the context Codex should use when proposing the delivery
+              plan. Chat and ideas remain internal.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="promotion-selection">
+            <section>
+              <h3>Messages</h3>
+              {detail.events
+                .filter((event) =>
+                  ["message", "prompt_request", "agent_message"].includes(
+                    event.kind,
+                  ),
+                )
+                .map((event) => {
+                  const selected = promotionEvents.includes(event.id);
+                  return (
+                    <Button
+                      key={event.id}
+                      variant="outline"
+                      className={selected ? "selected" : ""}
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setPromotionEvents((current) =>
+                          selected
+                            ? current.filter((id) => id !== event.id)
+                            : [...current, event.id],
+                        )
+                      }
+                    >
+                      <span>
+                        <strong>{event.author?.name || "Codex"}</strong>
+                        <small>{event.body}</small>
+                      </span>
+                    </Button>
+                  );
+                })}
+            </section>
+            <section>
+              <h3>Accepted ideas</h3>
+              {detail.ideas
+                .filter((idea) => idea.status === "accepted")
+                .map((idea) => {
+                  const selected = promotionIdeas.includes(idea.id);
+                  return (
+                    <Button
+                      key={idea.id}
+                      variant="outline"
+                      className={selected ? "selected" : ""}
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setPromotionIdeas((current) =>
+                          selected
+                            ? current.filter((id) => id !== idea.id)
+                            : [...current, idea.id],
+                        )
+                      }
+                    >
+                      <span>
+                        <strong>{idea.title}</strong>
+                        <small>{idea.body}</small>
+                      </span>
+                    </Button>
+                  );
+                })}
+              {detail.ideas.every((idea) => idea.status !== "accepted") && (
+                <p className="muted">No accepted ideas in this session.</p>
+              )}
+            </section>
+          </div>
+          <div className="dialog-actions">
+            <Button variant="ghost" onClick={() => setPromotionOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={
+                busy ||
+                (promotionEvents.length === 0 && promotionIdeas.length === 0)
+              }
+              onClick={promoteSession}
+            >
+              {busy && <Loader2 className="spin" />}
+              Promote session
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

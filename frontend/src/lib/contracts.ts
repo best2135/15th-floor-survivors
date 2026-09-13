@@ -114,6 +114,17 @@ export type CollaborationSession = {
   prompt_requests: PromptRequest[];
   permission_requests: PermissionRequest[];
   ideas: SessionIdea[];
+  promotion: {
+    promoted_by: Member;
+    event_ids: string[];
+    idea_ids: string[];
+    context: {
+      messages?: { kind: string; author: string; body: string }[];
+      ideas?: { title: string; body: string; author: string }[];
+    };
+    created_at: string;
+  } | null;
+  warnings: string[];
 };
 
 export type LocalEnvironment = {

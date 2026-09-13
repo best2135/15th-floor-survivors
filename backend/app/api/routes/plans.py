@@ -11,6 +11,7 @@ from backend.app.integrations.linear import (
     inspect_workspace,
 )
 from backend.app.models import (
+    CollaborationSession,
     ContextRevision,
     DependencySyncOperation,
     LinearAPIKeyInput,
@@ -26,6 +27,7 @@ from backend.app.models import (
     PlanProposal,
     PlanSubmission,
     PlanView,
+    SessionPromotion,
     SyncOperation,
     Workspace,
     now,
@@ -83,6 +85,7 @@ def plan_items(db: Session, proposal_id: UUID) -> list[PlanItem]:
 def plan_view(db: Session, proposal: PlanProposal) -> dict:
     return {
         "id": proposal.id,
+        "collaboration_session_id": proposal.collaboration_session_id,
         "title": proposal.title,
         "status": proposal.status,
         "revision": proposal.revision,
@@ -298,16 +301,39 @@ def submit_plan(
         )
     ).first()
     if existing is not None:
-        if not plan_matches(db, existing, data):
+        if (
+            existing.collaboration_session_id != data.collaboration_session_id
+            or not plan_matches(db, existing, data)
+        ):
             raise HTTPException(
                 409, "This submission key already belongs to another plan."
             )
         response.status_code = 200
         return plan_view(db, existing)
     validate_owners(db, member.workspace_id, data)
+    if data.collaboration_session_id is not None:
+        collaboration = db.get(
+            CollaborationSession,
+            data.collaboration_session_id,
+        )
+        promotion = db.get(
+            SessionPromotion,
+            data.collaboration_session_id,
+        )
+        if (
+            collaboration is None
+            or collaboration.workspace_id != member.workspace_id
+            or collaboration.workflow != "structured"
+            or promotion is None
+        ):
+            raise HTTPException(
+                409,
+                "Promote this session before submitting its structured plan.",
+            )
     proposal = PlanProposal(
         workspace_id=member.workspace_id,
         submission_key=data.submission_key,
+        collaboration_session_id=data.collaboration_session_id,
         title=data.title,
         submitted_by_id=member.id,
     )

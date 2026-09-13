@@ -239,14 +239,30 @@ def test_prompt_session_promotes_only_after_requests_settle():
         json={
             "request_key": "promotion-prompt-v1",
             "target_member_id": member["id"],
-            "prompt": "Plan a change that now spans several owners.",
+            "prompt": "Plan an API contract change that spans several owners.",
             "permission_mode": "workspace_write",
         },
     ).json()
     coordinator.post(f"/api/prompt-requests/{prompt['id']}/approve")
+    warning = coordinator.get(
+        f"/api/collaboration-sessions/{session_id}"
+    ).json()["warnings"]
+    assert warning == [
+        "The discussion may change a shared contract or dependency."
+    ]
+    context = coordinator.get(
+        f"/api/collaboration-sessions/{session_id}"
+    ).json()
+    selected_event = next(
+        event["id"]
+        for event in context["events"]
+        if event["kind"] == "prompt_request"
+    )
+    selection = {"event_ids": [selected_event], "idea_ids": []}
     assert (
         coordinator.post(
-            f"/api/collaboration-sessions/{session_id}/promote"
+            f"/api/collaboration-sessions/{session_id}/promote",
+            json=selection,
         ).status_code
         == 409
     )
@@ -254,13 +270,20 @@ def test_prompt_session_promotes_only_after_requests_settle():
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
     promoted = coordinator.post(
-        f"/api/collaboration-sessions/{session_id}/promote"
+        f"/api/collaboration-sessions/{session_id}/promote",
+        json=selection,
     )
     assert promoted.status_code == 200
     assert promoted.json()["session"]["workflow"] == "structured"
+    assert promoted.json()["promotion"]["event_ids"] == [selected_event]
+    assert (
+        promoted.json()["promotion"]["context"]["messages"][0]["body"]
+        == "Plan an API contract change that spans several owners."
+    )
     assert (
         coordinator.post(
-            f"/api/collaboration-sessions/{session_id}/promote"
+            f"/api/collaboration-sessions/{session_id}/promote",
+            json=selection,
         ).status_code
         == 200
     )
@@ -276,3 +299,34 @@ def test_prompt_session_promotes_only_after_requests_settle():
         ).status_code
         == 409
     )
+    token = coordinator.post("/api/agent-credentials").json()["token"]
+    agent = TestClient(
+        app,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Requested-With": "workspace",
+        },
+    )
+    plan = agent.post(
+        "/api/agent/plans",
+        json={
+            "submission_key": "promoted-plan-v1",
+            "collaboration_session_id": session_id,
+            "title": "Promoted plan",
+            "tasks": [
+                {
+                    "key": "promoted-task",
+                    "title": "Deliver promoted work",
+                    "description": "Implement the curated session outcome.",
+                    "acceptance_criteria": ["The selected context is used."],
+                    "suggested_owner_member_id": member["id"],
+                    "owner_rationale": "Owns the promoted session.",
+                    "context": "Use the curated promotion context.",
+                    "contracts": [],
+                    "dependencies": [],
+                }
+            ],
+        },
+    )
+    assert plan.status_code == 201, plan.text
+    assert plan.json()["collaboration_session_id"] == session_id

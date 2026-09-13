@@ -950,6 +950,33 @@ h1 {
   margin-top: 7px;
   font-size: 20px;
 }
+.promotion-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 14px 24px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--background);
+}
+.promotion-warning > svg {
+  margin-top: 2px;
+  color: var(--amber-text);
+}
+.promotion-warning strong,
+.promotion-warning span {
+  display: block;
+}
+.promotion-warning strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.promotion-warning span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .session-kicker,
 .session-kicker > span {
   display: flex;
@@ -1280,6 +1307,57 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+.promotion-dialog {
+  max-width: 680px;
+  max-height: 82vh;
+  overflow-y: auto;
+  background: var(--panel);
+}
+.promotion-selection {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.promotion-selection section {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+}
+.promotion-selection h3 {
+  margin: 0 0 3px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.promotion-selection [data-slot="button"] {
+  justify-content: flex-start;
+  height: auto;
+  padding: 10px;
+  overflow: hidden;
+  text-align: left;
+}
+.promotion-selection [data-slot="button"].selected {
+  border-color: color-mix(in srgb, var(--foreground) 38%, var(--border));
+  background: var(--secondary);
+}
+.promotion-selection [data-slot="button"] span,
+.promotion-selection [data-slot="button"] strong,
+.promotion-selection [data-slot="button"] small {
+  display: block;
+  min-width: 0;
+}
+.promotion-selection [data-slot="button"] strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+.promotion-selection [data-slot="button"] small {
+  max-height: 38px;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
 .session-loading {
   display: grid;
   place-items: center;
@@ -1333,6 +1411,9 @@ h1 {
     grid-template-columns: 1fr;
   }
   .participant-picker {
+    grid-template-columns: 1fr;
+  }
+  .promotion-selection {
     grid-template-columns: 1fr;
   }
 }

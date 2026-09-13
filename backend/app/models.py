@@ -284,6 +284,27 @@ class Idea(SQLModel, table=True):
     )
 
 
+class SessionPromotion(SQLModel, table=True):
+    session_id: UUID = Field(
+        primary_key=True,
+        foreign_key="collaborationsession.id",
+    )
+    promoted_by_id: UUID = Field(foreign_key="member.id")
+    event_ids: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    idea_ids: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    context: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
 class EnvironmentPairing(SQLModel, table=True):
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
@@ -461,6 +482,10 @@ class PlanProposal(SQLModel, table=True):
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     workspace_id: int = Field(foreign_key="workspace.id", index=True)
     submission_key: str
+    collaboration_session_id: UUID | None = Field(
+        default=None,
+        foreign_key="collaborationsession.id",
+    )
     title: str
     status: str = "draft"
     revision: int = 1
@@ -1057,6 +1082,14 @@ class PermissionRequestView(SQLModel):
     resolved_at: datetime | None
 
 
+class SessionPromotionView(SQLModel):
+    promoted_by: PublicMember
+    event_ids: list[UUID]
+    idea_ids: list[UUID]
+    context: dict[str, object]
+    created_at: datetime
+
+
 class CollaborationSessionView(SQLModel):
     session: CollaborationSessionSummary
     participants: list[PublicMember]
@@ -1064,6 +1097,24 @@ class CollaborationSessionView(SQLModel):
     prompt_requests: list[PromptRequestView]
     permission_requests: list[PermissionRequestView]
     ideas: list[IdeaView]
+    promotion: SessionPromotionView | None
+    warnings: list[str]
+
+
+class SessionPromotionInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    event_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    idea_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def selected_context(self) -> Self:
+        if not self.event_ids and not self.idea_ids:
+            raise ValueError("Select messages or accepted ideas to promote.")
+        if len(self.event_ids) != len(set(self.event_ids)) or len(
+            self.idea_ids
+        ) != len(set(self.idea_ids)):
+            raise ValueError("Promotion selections must be unique.")
+        return self
 
 
 class EnvironmentPairingIssued(SQLModel):
@@ -1422,6 +1473,7 @@ class PlanContent(SQLModel):
 
 class PlanSubmission(PlanContent):
     submission_key: PlanKey
+    collaboration_session_id: UUID | None = None
 
 
 class PlanEdit(PlanContent):
@@ -1447,6 +1499,7 @@ class PlanItemView(SQLModel):
 
 class PlanView(SQLModel):
     id: UUID
+    collaboration_session_id: UUID | None
     title: str
     status: Literal["draft", "approved"]
     revision: int

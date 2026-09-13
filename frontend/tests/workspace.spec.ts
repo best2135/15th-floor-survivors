@@ -1194,4 +1194,18 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     path: test.info().outputPath("prompt-session.png"),
     fullPage: true,
   });
+  await page.getByRole("button", { name: /Promote to structured/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Promote to Structured delivery" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Readiness summary/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Promote session" }),
+  ).toBeEnabled();
+  await page.screenshot({
+    path: test.info().outputPath("promotion-context.png"),
+    fullPage: true,
+  });
 });
