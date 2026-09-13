@@ -38,6 +38,7 @@ export type SessionEvent = {
     | "prompt_request"
     | "prompt_status"
     | "agent_message"
+    | "permission_request"
     | "idea"
     | "system";
   author: Member | null;
@@ -66,6 +67,21 @@ export type PromptRequest = {
     | "interrupted";
   created_at: string;
   decided_at: string | null;
+  attempts: {
+    id: string;
+    number: number;
+    environment_id: string;
+    status:
+      | "starting"
+      | "running"
+      | "needs_input"
+      | "completed"
+      | "failed"
+      | "cancelled"
+      | "interrupted";
+    started_at: string;
+    completed_at: string | null;
+  }[];
 };
 
 export type SessionIdea = {
@@ -78,11 +94,24 @@ export type SessionIdea = {
   updated_at: string;
 };
 
+export type PermissionRequest = {
+  id: string;
+  prompt_request_id: string;
+  attempt_id: string;
+  owner: Member;
+  kind: "command" | "file_change";
+  summary: string;
+  status: "waiting" | "approved" | "declined";
+  created_at: string;
+  resolved_at: string | null;
+};
+
 export type CollaborationSession = {
   session: CollaborationSessionSummary;
   participants: Member[];
   events: SessionEvent[];
   prompt_requests: PromptRequest[];
+  permission_requests: PermissionRequest[];
   ideas: SessionIdea[];
 };
 

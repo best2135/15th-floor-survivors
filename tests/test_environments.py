@@ -215,6 +215,8 @@ def test_environment_socket_claims_and_reports_an_approved_prompt():
         headers={"Authorization": f"Bearer {token}"},
     ) as socket:
         command = socket.receive_json()
+        attempt_id = command.pop("attempt_id")
+        UUID(attempt_id)
         assert command == {
             "type": "prompt",
             "prompt_request_id": prompt["id"],
@@ -227,8 +229,54 @@ def test_environment_socket_claims_and_reports_an_approved_prompt():
                 "data": {
                     "event_key": "socket-run-started",
                     "prompt_request_id": prompt["id"],
+                    "attempt_id": attempt_id,
                     "status": "running",
                     "body": "Codex started the approved prompt.",
+                },
+            }
+        )
+        assert socket.receive_json() == {"type": "ack"}
+        socket.send_json(
+            {
+                "type": "permission_request",
+                "data": {
+                    "event_key": "permission-one",
+                    "prompt_request_id": prompt["id"],
+                    "attempt_id": attempt_id,
+                    "request_key": "42",
+                    "kind": "command",
+                    "summary": "Run the repository checks.",
+                },
+            }
+        )
+        assert socket.receive_json() == {"type": "ack"}
+        waiting = coordinator.get(
+            f"/api/collaboration-sessions/{session_id}"
+        ).json()["permission_requests"][0]
+        assert waiting["status"] == "waiting"
+        decided = coordinator.post(
+            f"/api/permission-requests/{waiting['id']}/decision",
+            json={"decision": "approved"},
+        )
+        assert decided.status_code == 200
+        socket.send_json(
+            {"type": "heartbeat", "data": {"usage_sharing": False}}
+        )
+        assert socket.receive_json() == {"type": "ack"}
+        assert socket.receive_json() == {
+            "type": "permission_decision",
+            "request_key": "42",
+            "decision": "accept",
+        }
+        socket.send_json(
+            {
+                "type": "prompt_event",
+                "data": {
+                    "event_key": "socket-run-resumed",
+                    "prompt_request_id": prompt["id"],
+                    "attempt_id": attempt_id,
+                    "status": "running",
+                    "body": "Codex resumed after owner approval.",
                 },
             }
         )
@@ -239,6 +287,7 @@ def test_environment_socket_claims_and_reports_an_approved_prompt():
                 "data": {
                     "event_key": "socket-run-completed",
                     "prompt_request_id": prompt["id"],
+                    "attempt_id": attempt_id,
                     "status": "completed",
                     "body": "The repository review completed successfully.",
                 },
@@ -249,6 +298,8 @@ def test_environment_socket_claims_and_reports_an_approved_prompt():
         f"/api/collaboration-sessions/{session_id}"
     ).json()
     assert detail["prompt_requests"][0]["status"] == "completed"
+    assert detail["prompt_requests"][0]["attempts"][0]["status"] == "completed"
+    assert detail["permission_requests"][0]["status"] == "approved"
     assert any(
         event["kind"] == "agent_message"
         and event["body"] == "The repository review completed successfully."
@@ -266,11 +317,17 @@ def test_codex_prompt_uses_the_requested_sandbox_and_streams_safe_output(
     from backend import environment as environment_client
 
     calls = []
+    sent = []
 
     class FakeAppServer:
         def __init__(self, timeout):
             assert timeout == 60
             self.messages = [
+                {
+                    "id": 91,
+                    "method": "item/commandExecution/requestApproval",
+                    "params": {"command": "pytest"},
+                },
                 {
                     "method": "item/agentMessage/delta",
                     "params": {"delta": "Review complete.\n"},
@@ -296,13 +353,20 @@ def test_codex_prompt_uses_the_requested_sandbox_and_streams_safe_output(
         def next_message(self):
             return self.messages.pop(0)
 
+        def send(self, payload):
+            sent.append(payload)
+
     monkeypatch.setattr(environment_client, "CodexAppServer", FakeAppServer)
     events = []
+    permissions = []
     codex_prompt(
         "Review the repository.",
         "/project",
         "read_only",
         lambda status, body: events.append((status, body)),
+        lambda request_id, kind, summary: (
+            permissions.append((request_id, kind, summary)) or "accept"
+        ),
     )
     assert calls[0][2]["sandbox"] == "read-only"
     assert calls[0][2]["cwd"] == "/project"
@@ -313,6 +377,104 @@ def test_codex_prompt_uses_the_requested_sandbox_and_streams_safe_output(
         ("running", "Review complete."),
         ("completed", "Codex completed the approved prompt."),
     ]
+    assert permissions == [("91", "command", "pytest")]
+    assert sent == [{"id": 91, "result": {"decision": "accept"}}]
     assert safe_shared_text("api_key=very-secret-value") == (
         "Output withheld because it may contain a credential."
     )
+
+
+def test_interrupted_prompt_retries_as_a_new_attempt():
+    workspace = setup_coordinator()
+    coordinator = workspace.coordinator
+    member = coordinator.get("/api/workspace").json()["current_member"]
+    pairing = coordinator.post("/api/environments/pairing-codes").json()
+    client = TestClient(app, headers={"X-Requested-With": "workspace"})
+    token = client.post(
+        "/api/agent-environments/pair",
+        json={
+            "code": pairing["code"],
+            "environment_id": str(uuid4()),
+            "label": "Drew Windows",
+            "platform": "windows",
+        },
+    ).json()["token"]
+    room = coordinator.post(
+        "/api/collaboration-sessions",
+        json={
+            "session_key": "retry-room-v1",
+            "title": "Retry execution",
+            "workflow": "prompt",
+            "permission_mode": "read_only",
+            "participant_ids": [member["id"]],
+        },
+    ).json()
+    session_id = room["session"]["id"]
+    prompt = coordinator.post(
+        f"/api/collaboration-sessions/{session_id}/prompt-requests",
+        json={
+            "request_key": "retry-prompt-v1",
+            "target_member_id": member["id"],
+            "prompt": "Inspect the project.",
+            "permission_mode": "read_only",
+        },
+    ).json()
+    coordinator.post(f"/api/prompt-requests/{prompt['id']}/approve")
+    headers = {"Authorization": f"Bearer {token}"}
+    with client.websocket_connect(
+        "/api/agent-environments/connect", headers=headers
+    ) as socket:
+        first = socket.receive_json()
+        assert first["prompt_request_id"] == prompt["id"]
+        socket.send_json(
+            {
+                "type": "permission_request",
+                "data": {
+                    "event_key": "retry-permission",
+                    "prompt_request_id": prompt["id"],
+                    "attempt_id": first["attempt_id"],
+                    "request_key": "retry-request-1",
+                    "kind": "file_change",
+                    "summary": "Apply the proposed file changes.",
+                },
+            }
+        )
+        assert socket.receive_json() == {"type": "ack"}
+    interrupted = coordinator.get(
+        f"/api/collaboration-sessions/{session_id}"
+    ).json()["prompt_requests"][0]
+    assert interrupted["status"] == "interrupted"
+    assert interrupted["attempts"][0]["status"] == "interrupted"
+    permission = coordinator.get(
+        f"/api/collaboration-sessions/{session_id}"
+    ).json()["permission_requests"][0]
+    assert permission["status"] == "declined"
+    retried = coordinator.post(f"/api/prompt-requests/{prompt['id']}/retry")
+    assert retried.status_code == 200
+    assert retried.json()["status"] == "approved"
+    with client.websocket_connect(
+        "/api/agent-environments/connect", headers=headers
+    ) as socket:
+        second = socket.receive_json()
+        assert second["attempt_id"] != first["attempt_id"]
+        for status in ("running", "completed"):
+            socket.send_json(
+                {
+                    "type": "prompt_event",
+                    "data": {
+                        "event_key": f"retry-{status}",
+                        "prompt_request_id": prompt["id"],
+                        "attempt_id": second["attempt_id"],
+                        "status": status,
+                        "body": f"Retry {status}.",
+                    },
+                }
+            )
+            assert socket.receive_json() == {"type": "ack"}
+    completed = coordinator.get(
+        f"/api/collaboration-sessions/{session_id}"
+    ).json()["prompt_requests"][0]
+    assert [attempt["status"] for attempt in completed["attempts"]] == [
+        "interrupted",
+        "completed",
+    ]

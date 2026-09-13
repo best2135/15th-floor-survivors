@@ -6,6 +6,7 @@ from sqlmodel import Session, col, select
 
 from backend.app.api.deps import Coordinator, CurrentMember, Db
 from backend.app.models import (
+    AgentPermissionRequest,
     CollaborationSession,
     CollaborationSessionCreate,
     CollaborationSessionSummary,
@@ -16,6 +17,9 @@ from backend.app.models import (
     IdeaStatusInput,
     IdeaView,
     Member,
+    PermissionDecisionInput,
+    PermissionRequestView,
+    PromptAttempt,
     PromptRequest,
     PromptRequestInput,
     PromptRequestView,
@@ -92,6 +96,11 @@ def prompt_view(db: Session, prompt: PromptRequest) -> dict:
     target = db.get(Member, prompt.target_member_id)
     if requester is None or target is None:
         raise HTTPException(409, "Prompt participants are unavailable.")
+    attempts = db.exec(
+        select(PromptAttempt)
+        .where(PromptAttempt.prompt_request_id == prompt.id)
+        .order_by(col(PromptAttempt.number))
+    ).all()
     return {
         "id": prompt.id,
         "request_key": prompt.request_key,
@@ -102,6 +111,7 @@ def prompt_view(db: Session, prompt: PromptRequest) -> dict:
         "status": prompt.status,
         "created_at": prompt.created_at,
         "decided_at": prompt.decided_at,
+        "attempts": attempts,
     }
 
 
@@ -117,6 +127,27 @@ def idea_view(db: Session, idea: Idea) -> dict:
         "status": idea.status,
         "created_at": idea.created_at,
         "updated_at": idea.updated_at,
+    }
+
+
+def permission_view(db: Session, request: AgentPermissionRequest) -> dict:
+    attempt = db.get(PromptAttempt, request.prompt_attempt_id)
+    prompt = (
+        db.get(PromptRequest, attempt.prompt_request_id) if attempt else None
+    )
+    owner = db.get(Member, prompt.target_member_id) if prompt else None
+    if attempt is None or prompt is None or owner is None:
+        raise HTTPException(409, "Permission request is incomplete.")
+    return {
+        "id": request.id,
+        "prompt_request_id": prompt.id,
+        "attempt_id": attempt.id,
+        "owner": public_member(owner),
+        "kind": request.kind,
+        "summary": request.summary,
+        "status": request.status,
+        "created_at": request.created_at,
+        "resolved_at": request.resolved_at,
     }
 
 
@@ -157,6 +188,20 @@ def session_view(db: Session, record: CollaborationSession) -> dict:
         .where(PromptRequest.session_id == record.id)
         .order_by(col(PromptRequest.created_at))
     ).all()
+    permissions = db.exec(
+        select(AgentPermissionRequest)
+        .join(
+            PromptAttempt,
+            col(AgentPermissionRequest.prompt_attempt_id)
+            == col(PromptAttempt.id),
+        )
+        .join(
+            PromptRequest,
+            col(PromptAttempt.prompt_request_id) == col(PromptRequest.id),
+        )
+        .where(PromptRequest.session_id == record.id)
+        .order_by(col(AgentPermissionRequest.created_at))
+    ).all()
     ideas = db.exec(
         select(Idea)
         .where(Idea.session_id == record.id)
@@ -169,6 +214,9 @@ def session_view(db: Session, record: CollaborationSession) -> dict:
         ],
         "events": [event_view(db, event) for event in events],
         "prompt_requests": [prompt_view(db, prompt) for prompt in prompts],
+        "permission_requests": [
+            permission_view(db, request) for request in permissions
+        ],
         "ideas": [idea_view(db, idea) for idea in ideas],
     }
 
@@ -458,6 +506,106 @@ def approve_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
 )
 def decline_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
     return prompt_view(db, decide_prompt(db, prompt_id, member, "declined"))
+
+
+@router.post(
+    "/api/prompt-requests/{prompt_id}/retry",
+    response_model=PromptRequestView,
+)
+def retry_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
+    prompt = db.exec(
+        select(PromptRequest)
+        .where(PromptRequest.id == prompt_id)
+        .with_for_update()
+    ).first()
+    if prompt is None or prompt.target_member_id != member.id:
+        raise HTTPException(404, "Prompt request not found for this owner.")
+    if prompt.status not in {"failed", "cancelled", "interrupted"}:
+        raise HTTPException(409, "Only a stopped prompt can be retried.")
+    record = session_record(
+        db, prompt.session_id, member.workspace_id, lock=True
+    )
+    next_number = db.exec(
+        select(func.max(PromptAttempt.number)).where(
+            PromptAttempt.prompt_request_id == prompt.id
+        )
+    ).one()
+    prompt.status = "approved"
+    prompt.environment_id = None
+    prompt.updated_at = now()
+    db.add(prompt)
+    append_event(
+        db,
+        record,
+        event_key=f"prompt-{prompt.id}-retry-{(next_number or 0) + 1}",
+        kind="prompt_status",
+        body=f"{member.name} approved another attempt.",
+        author_member_id=member.id,
+        data={
+            "prompt_request_id": str(prompt.id),
+            "status": "approved",
+        },
+    )
+    db.commit()
+    db.refresh(prompt)
+    return prompt_view(db, prompt)
+
+
+@router.post(
+    "/api/permission-requests/{request_id}/decision",
+    response_model=PermissionRequestView,
+)
+def decide_permission(
+    request_id: UUID,
+    data: PermissionDecisionInput,
+    member: CurrentMember,
+    db: Db,
+):
+    request = db.exec(
+        select(AgentPermissionRequest)
+        .where(AgentPermissionRequest.id == request_id)
+        .with_for_update()
+    ).first()
+    attempt = (
+        db.get(PromptAttempt, request.prompt_attempt_id) if request else None
+    )
+    prompt = (
+        db.get(PromptRequest, attempt.prompt_request_id) if attempt else None
+    )
+    if (
+        request is None
+        or attempt is None
+        or prompt is None
+        or prompt.target_member_id != member.id
+    ):
+        raise HTTPException(
+            404, "Permission request not found for this owner."
+        )
+    if request.status == data.decision:
+        return permission_view(db, request)
+    if request.status != "waiting":
+        raise HTTPException(409, "This permission request is already decided.")
+    record = session_record(
+        db, prompt.session_id, member.workspace_id, lock=True
+    )
+    request.status = data.decision
+    request.resolved_at = now()
+    db.add(request)
+    append_event(
+        db,
+        record,
+        event_key=f"permission-{request.id}-{data.decision}",
+        kind="prompt_status",
+        body=f"{member.name} {data.decision} the Codex permission request.",
+        author_member_id=member.id,
+        data={
+            "permission_request_id": str(request.id),
+            "status": data.decision,
+        },
+    )
+    db.commit()
+    db.refresh(request)
+    return permission_view(db, request)
 
 
 @router.post(

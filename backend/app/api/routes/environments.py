@@ -11,6 +11,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from pydantic import ValidationError
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import CurrentEnvironment, CurrentMember, Db
@@ -22,15 +23,18 @@ from backend.app.core.security import (
     encrypt_provider_secret,
 )
 from backend.app.models import (
+    AgentPermissionRequest,
     EnvironmentCredentialIssued,
     EnvironmentHeartbeatInput,
     EnvironmentPairing,
     EnvironmentPairingIssued,
     EnvironmentPairInput,
+    EnvironmentPermissionRequestInput,
     EnvironmentPromptEventInput,
     LocalEnvironment,
     LocalEnvironmentView,
     Member,
+    PromptAttempt,
     PromptRequest,
     now,
     public_member,
@@ -182,6 +186,18 @@ def claim_next_prompt(environment_id: UUID) -> dict | None:
         prompt.status = "starting"
         prompt.environment_id = environment.id
         prompt.updated_at = now()
+        attempt_number = db.exec(
+            select(func.max(PromptAttempt.number)).where(
+                PromptAttempt.prompt_request_id == prompt.id
+            )
+        ).one()
+        attempt = PromptAttempt(
+            prompt_request_id=prompt.id,
+            environment_id=environment.id,
+            number=(attempt_number or 0) + 1,
+        )
+        db.add(attempt)
+        db.flush()
         environment.last_seen_at = now()
         db.add(prompt)
         db.add(environment)
@@ -201,6 +217,7 @@ def claim_next_prompt(environment_id: UUID) -> dict | None:
         return {
             "type": "prompt",
             "prompt_request_id": str(prompt.id),
+            "attempt_id": str(attempt.id),
             "prompt": prompt.prompt,
             "permission_mode": prompt.permission_mode,
         }
@@ -212,6 +229,7 @@ def record_prompt_event(
 ) -> None:
     with Session(engine) as db:
         environment = db.get(LocalEnvironment, environment_id)
+        attempt = db.get(PromptAttempt, data.attempt_id)
         prompt = db.exec(
             select(PromptRequest)
             .where(PromptRequest.id == data.prompt_request_id)
@@ -221,6 +239,9 @@ def record_prompt_event(
             environment is None
             or environment.revoked
             or prompt is None
+            or attempt is None
+            or attempt.prompt_request_id != prompt.id
+            or attempt.environment_id != environment.id
             or prompt.environment_id != environment.id
             or prompt.target_member_id != environment.member_id
         ):
@@ -266,10 +287,107 @@ def record_prompt_event(
         )
         prompt.status = data.status
         prompt.updated_at = now()
+        attempt.status = data.status
+        if data.status in {"completed", "failed", "cancelled", "interrupted"}:
+            attempt.completed_at = now()
         environment.last_seen_at = now()
         db.add(prompt)
+        db.add(attempt)
         db.add(environment)
         db.commit()
+
+
+def record_permission_request(
+    environment_id: UUID,
+    data: EnvironmentPermissionRequestInput,
+) -> None:
+    with Session(engine) as db:
+        environment = db.get(LocalEnvironment, environment_id)
+        attempt = db.get(PromptAttempt, data.attempt_id)
+        prompt = db.get(PromptRequest, data.prompt_request_id)
+        if (
+            environment is None
+            or environment.revoked
+            or attempt is None
+            or prompt is None
+            or attempt.prompt_request_id != prompt.id
+            or attempt.environment_id != environment.id
+            or prompt.environment_id != environment.id
+            or prompt.status not in {"starting", "running", "needs_input"}
+        ):
+            raise ValueError("Prompt request is unavailable.")
+        existing = db.exec(
+            select(AgentPermissionRequest).where(
+                AgentPermissionRequest.prompt_attempt_id == attempt.id,
+                AgentPermissionRequest.request_key == data.request_key,
+            )
+        ).first()
+        if existing is not None:
+            if existing.kind != data.kind or existing.summary != data.summary:
+                raise ValueError("Permission request key has other content.")
+            return
+        record = session_record(
+            db,
+            prompt.session_id,
+            environment.workspace_id,
+            lock=True,
+        )
+        request = AgentPermissionRequest(
+            prompt_attempt_id=attempt.id,
+            environment_id=environment.id,
+            request_key=data.request_key,
+            kind=data.kind,
+            summary=data.summary,
+        )
+        prompt.status = "needs_input"
+        prompt.updated_at = now()
+        attempt.status = "needs_input"
+        db.add(request)
+        db.add(prompt)
+        db.add(attempt)
+        db.flush()
+        append_event(
+            db,
+            record,
+            event_key=f"permission-{data.event_key}",
+            kind="permission_request",
+            body=data.summary,
+            author_member_id=environment.member_id,
+            data={
+                "permission_request_id": str(request.id),
+                "prompt_request_id": str(prompt.id),
+                "kind": request.kind,
+            },
+        )
+        db.commit()
+
+
+def next_permission_decision(environment_id: UUID) -> dict | None:
+    with Session(engine) as db:
+        request = db.exec(
+            select(AgentPermissionRequest)
+            .where(
+                AgentPermissionRequest.environment_id == environment_id,
+                col(AgentPermissionRequest.status).in_(
+                    ["approved", "declined"]
+                ),
+                col(AgentPermissionRequest.delivered_at).is_(None),
+            )
+            .order_by(col(AgentPermissionRequest.resolved_at))
+            .with_for_update(skip_locked=True)
+        ).first()
+        if request is None:
+            return None
+        request.delivered_at = now()
+        db.add(request)
+        db.commit()
+        return {
+            "type": "permission_decision",
+            "request_key": request.request_key,
+            "decision": "accept"
+            if request.status == "approved"
+            else "decline",
+        }
 
 
 def interrupt_environment(environment_id: UUID) -> None:
@@ -286,6 +404,14 @@ def interrupt_environment(environment_id: UUID) -> None:
             )
         ).all()
         for prompt in prompts:
+            attempt = db.exec(
+                select(PromptAttempt)
+                .where(
+                    PromptAttempt.prompt_request_id == prompt.id,
+                    PromptAttempt.environment_id == environment.id,
+                )
+                .order_by(col(PromptAttempt.number).desc())
+            ).first()
             record = session_record(
                 db,
                 prompt.session_id,
@@ -295,6 +421,21 @@ def interrupt_environment(environment_id: UUID) -> None:
             prompt.status = "interrupted"
             prompt.updated_at = now()
             db.add(prompt)
+            if attempt is not None:
+                attempt.status = "interrupted"
+                attempt.completed_at = now()
+                db.add(attempt)
+                permissions = db.exec(
+                    select(AgentPermissionRequest).where(
+                        AgentPermissionRequest.prompt_attempt_id == attempt.id,
+                        AgentPermissionRequest.status == "waiting",
+                    )
+                ).all()
+                for permission in permissions:
+                    permission.status = "declined"
+                    permission.resolved_at = now()
+                    permission.delivered_at = now()
+                    db.add(permission)
             append_event(
                 db,
                 record,
@@ -462,6 +603,12 @@ async def connect_environment(websocket: WebSocket):
     await websocket.accept()
     try:
         while True:
+            decision = await asyncio.to_thread(
+                next_permission_decision,
+                environment_id,
+            )
+            if decision is not None:
+                await websocket.send_json(decision)
             command = await asyncio.to_thread(
                 claim_next_prompt, environment_id
             )
@@ -505,6 +652,17 @@ async def connect_environment(websocket: WebSocket):
                         record_prompt_event,
                         environment_id,
                         event,
+                    )
+                elif message.get("type") == "permission_request":
+                    permission = (
+                        EnvironmentPermissionRequestInput.model_validate(
+                            message.get("data", {})
+                        )
+                    )
+                    await asyncio.to_thread(
+                        record_permission_request,
+                        environment_id,
+                        permission,
                     )
                 else:
                     raise ValueError("Unsupported environment event.")

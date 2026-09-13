@@ -174,6 +174,7 @@ def codex_prompt(
     project: str,
     permission_mode: str,
     publish,
+    request_permission=None,
 ) -> None:
     sandbox = (
         "read-only" if permission_mode == "read_only" else "workspace-write"
@@ -186,7 +187,7 @@ def codex_prompt(
                 "cwd": project,
                 "runtimeWorkspaceRoots": [project],
                 "sandbox": sandbox,
-                "approvalPolicy": "never",
+                "approvalPolicy": "on-request",
                 "ephemeral": False,
                 "threadSource": "team-workspace",
             },
@@ -208,6 +209,36 @@ def codex_prompt(
             message = app_server.next_message()
             method = message.get("method")
             params = message.get("params")
+            request_id = message.get("id")
+            permission_kinds = {
+                "item/commandExecution/requestApproval": "command",
+                "item/fileChange/requestApproval": "file_change",
+            }
+            if request_id is not None and method in permission_kinds:
+                if not isinstance(params, dict) or request_permission is None:
+                    app_server.send(
+                        {
+                            "id": request_id,
+                            "result": {"decision": "decline"},
+                        }
+                    )
+                    continue
+                summary = safe_shared_text(
+                    str(
+                        params.get("command")
+                        or params.get("reason")
+                        or "Codex requested permission."
+                    )
+                )
+                decision = request_permission(
+                    str(request_id),
+                    permission_kinds[method],
+                    summary,
+                )
+                app_server.send(
+                    {"id": request_id, "result": {"decision": decision}}
+                )
+                continue
             if method == "item/agentMessage/delta" and isinstance(
                 params, dict
             ):
@@ -376,10 +407,12 @@ def serve(server: str, share_usage: bool) -> None:
             if message.get("type") != "prompt":
                 continue
             prompt_id = message.get("prompt_request_id")
+            attempt_id = message.get("attempt_id")
             prompt = message.get("prompt")
             permission = message.get("permission_mode")
             if (
                 not isinstance(prompt_id, str)
+                or not isinstance(attempt_id, str)
                 or not isinstance(prompt, str)
                 or permission not in {"read_only", "workspace_write"}
             ):
@@ -393,6 +426,7 @@ def serve(server: str, share_usage: bool) -> None:
                             "data": {
                                 "event_key": f"run-{uuid4().hex[:16]}",
                                 "prompt_request_id": prompt_id,
+                                "attempt_id": attempt_id,
                                 "status": status,
                                 "body": body,
                             },
@@ -400,9 +434,47 @@ def serve(server: str, share_usage: bool) -> None:
                     )
                 )
 
+            def request_permission(
+                request_key: str,
+                kind: str,
+                summary: str,
+            ) -> str:
+                socket.send(
+                    json.dumps(
+                        {
+                            "type": "permission_request",
+                            "data": {
+                                "event_key": f"permission-{uuid4().hex[:16]}",
+                                "prompt_request_id": prompt_id,
+                                "attempt_id": attempt_id,
+                                "request_key": request_key,
+                                "kind": kind,
+                                "summary": summary,
+                            },
+                        }
+                    )
+                )
+                while True:
+                    reply = socket.recv()
+                    if not isinstance(reply, str):
+                        continue
+                    payload = json.loads(reply)
+                    if (
+                        payload.get("type") == "permission_decision"
+                        and payload.get("request_key") == request_key
+                        and payload.get("decision") in {"accept", "decline"}
+                    ):
+                        return payload["decision"]
+
             publish("running", "Codex started the approved prompt.")
             try:
-                codex_prompt(prompt, project, permission, publish)
+                codex_prompt(
+                    prompt,
+                    project,
+                    permission,
+                    publish,
+                    request_permission,
+                )
             except (OSError, RuntimeError) as error:
                 publish("failed", safe_shared_text(str(error)))
             socket.send(

@@ -126,7 +126,7 @@ class SessionEvent(SQLModel, table=True):
         CheckConstraint(
             "kind IN "
             "('message', 'prompt_request', 'prompt_status', 'agent_message', "
-            "'idea', 'system')"
+            "'permission_request', 'idea', 'system')"
         ),
         UniqueConstraint("session_id", "sequence"),
         UniqueConstraint("session_id", "event_key"),
@@ -190,6 +190,64 @@ class PromptRequest(SQLModel, table=True):
     updated_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class PromptAttempt(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("number > 0"),
+        CheckConstraint(
+            "status IN "
+            "('starting', 'running', 'needs_input', 'completed', 'failed', "
+            "'cancelled', 'interrupted')"
+        ),
+        UniqueConstraint("prompt_request_id", "number"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    prompt_request_id: UUID = Field(
+        foreign_key="promptrequest.id",
+        index=True,
+    )
+    environment_id: UUID = Field(foreign_key="localenvironment.id")
+    number: int
+    status: str = "starting"
+    started_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    completed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
+class AgentPermissionRequest(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("kind IN ('command', 'file_change')"),
+        CheckConstraint("status IN ('waiting', 'approved', 'declined')"),
+        UniqueConstraint("prompt_attempt_id", "request_key"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    prompt_attempt_id: UUID = Field(
+        foreign_key="promptattempt.id",
+        index=True,
+    )
+    environment_id: UUID = Field(foreign_key="localenvironment.id")
+    request_key: str
+    kind: str
+    summary: str
+    status: str = "waiting"
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    resolved_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    delivered_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
     )
 
 
@@ -917,6 +975,7 @@ class SessionEventView(SQLModel):
         "prompt_request",
         "prompt_status",
         "agent_message",
+        "permission_request",
         "idea",
         "system",
     ]
@@ -924,6 +983,23 @@ class SessionEventView(SQLModel):
     body: str
     data: dict[str, object]
     created_at: datetime
+
+
+class PromptAttemptView(SQLModel):
+    id: UUID
+    number: int
+    environment_id: UUID
+    status: Literal[
+        "starting",
+        "running",
+        "needs_input",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+    ]
+    started_at: datetime
+    completed_at: datetime | None
 
 
 class PromptRequestView(SQLModel):
@@ -947,6 +1023,7 @@ class PromptRequestView(SQLModel):
     ]
     created_at: datetime
     decided_at: datetime | None
+    attempts: list[PromptAttemptView]
 
 
 class IdeaView(SQLModel):
@@ -959,11 +1036,24 @@ class IdeaView(SQLModel):
     updated_at: datetime
 
 
+class PermissionRequestView(SQLModel):
+    id: UUID
+    prompt_request_id: UUID
+    attempt_id: UUID
+    owner: PublicMember
+    kind: Literal["command", "file_change"]
+    summary: str
+    status: Literal["waiting", "approved", "declined"]
+    created_at: datetime
+    resolved_at: datetime | None
+
+
 class CollaborationSessionView(SQLModel):
     session: CollaborationSessionSummary
     participants: list[PublicMember]
     events: list[SessionEventView]
     prompt_requests: list[PromptRequestView]
+    permission_requests: list[PermissionRequestView]
     ideas: list[IdeaView]
 
 
@@ -1025,6 +1115,7 @@ class EnvironmentPromptEventInput(SQLModel):
     model_config = SQLModelConfig(extra="forbid")
     event_key: PlanKey
     prompt_request_id: UUID
+    attempt_id: UUID
     status: Literal[
         "running",
         "needs_input",
@@ -1040,6 +1131,32 @@ class EnvironmentPromptEventInput(SQLModel):
         if CREDENTIAL_PATTERN.search(self.body):
             raise ValueError("Agent events must not include credentials.")
         return self
+
+
+class EnvironmentPermissionRequestInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    event_key: PlanKey
+    prompt_request_id: UUID
+    attempt_id: UUID
+    request_key: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=128),
+    ]
+    kind: Literal["command", "file_change"]
+    summary: Detail
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if CREDENTIAL_PATTERN.search(self.summary):
+            raise ValueError(
+                "Permission requests must not include credentials."
+            )
+        return self
+
+
+class PermissionDecisionInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    decision: Literal["approved", "declined"]
 
 
 class LocalEnvironmentView(SQLModel):

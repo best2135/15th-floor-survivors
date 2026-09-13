@@ -26,6 +26,7 @@ import { api } from "@/lib/api";
 import type {
   CollaborationSession,
   LocalEnvironment,
+  PermissionRequest,
   PromptRequest,
   SessionEvent,
   Workspace,
@@ -98,6 +99,16 @@ export function SessionRoom({
       ),
     [detail],
   );
+  const permissionById = useMemo(
+    () =>
+      new Map(
+        (detail?.permission_requests || []).map((request) => [
+          request.id,
+          request,
+        ]),
+      ),
+    [detail],
+  );
 
   async function sendMessage() {
     if (!detail || !message.trim()) return;
@@ -139,6 +150,37 @@ export function SessionRoom({
     setError("");
     try {
       await api(`/prompt-requests/${promptId}/${decision}`, "POST", {});
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function retryPrompt(promptId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/prompt-requests/${promptId}/retry`, "POST", {});
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decidePermission(
+    requestId: string,
+    decision: "approved" | "declined",
+  ) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/permission-requests/${requestId}/decision`, "POST", {
+        decision,
+      });
       await load();
     } catch (reason) {
       setError((reason as Error).message);
@@ -246,9 +288,16 @@ export function SessionRoom({
                   ? promptById.get(event.data.prompt_request_id)
                   : undefined
               }
+              permission={
+                typeof event.data.permission_request_id === "string"
+                  ? permissionById.get(event.data.permission_request_id)
+                  : undefined
+              }
               currentMemberId={workspace.current_member.id}
               busy={busy}
               onDecision={decidePrompt}
+              onRetry={retryPrompt}
+              onPermission={decidePermission}
             />
           ))}
         </div>
@@ -515,15 +564,21 @@ function resetTitle(value: string | null) {
 function TimelineEvent({
   event,
   prompt,
+  permission,
   currentMemberId,
   busy,
   onDecision,
+  onRetry,
+  onPermission,
 }: {
   event: SessionEvent;
   prompt: PromptRequest | undefined;
+  permission: PermissionRequest | undefined;
   currentMemberId: string;
   busy: boolean;
   onDecision: (promptId: string, decision: "approve" | "decline") => void;
+  onRetry: (promptId: string) => void;
+  onPermission: (requestId: string, decision: "approved" | "declined") => void;
 }) {
   if (event.kind === "system" || event.kind === "prompt_status") {
     return <div className="timeline-system">{event.body}</div>;
@@ -533,6 +588,52 @@ function TimelineEvent({
       <div className="timeline-system">
         <Lightbulb size={13} /> {event.body}
       </div>
+    );
+  }
+  if (event.kind === "permission_request" && permission) {
+    const canDecide =
+      permission.owner.id === currentMemberId &&
+      permission.status === "waiting";
+    return (
+      <article className="prompt-event permission-event">
+        <div className="prompt-event-heading">
+          <Bot size={15} />
+          <strong>Codex permission</strong>
+          <Badge
+            variant="outline"
+            className={`status-pill ${
+              permission.status === "approved"
+                ? "status-joined"
+                : permission.status === "declined"
+                  ? "status-unknown"
+                  : "status-idle"
+            }`}
+          >
+            {permission.status}
+          </Badge>
+        </div>
+        <p>{permission.summary}</p>
+        <span>{permission.kind.replaceAll("_", " ")}</span>
+        {canDecide && (
+          <div className="prompt-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => onPermission(permission.id, "declined")}
+            >
+              Decline
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => onPermission(permission.id, "approved")}
+            >
+              Approve permission
+            </Button>
+          </div>
+        )}
+      </article>
     );
   }
   if (event.kind === "prompt_request" && prompt) {
@@ -555,6 +656,8 @@ function TimelineEvent({
         <span>
           Requested by {prompt.requester.name} ·{" "}
           {prompt.permission_mode.replaceAll("_", " ")}
+          {prompt.attempts.length > 0 &&
+            ` · ${prompt.attempts.length} ${prompt.attempts.length === 1 ? "attempt" : "attempts"}`}
         </span>
         {canDecide && (
           <div className="prompt-actions">
@@ -575,6 +678,19 @@ function TimelineEvent({
             </Button>
           </div>
         )}
+        {prompt.target.id === currentMemberId &&
+          ["failed", "cancelled", "interrupted"].includes(prompt.status) && (
+            <div className="prompt-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => onRetry(prompt.id)}
+              >
+                Retry prompt
+              </Button>
+            </div>
+          )}
       </article>
     );
   }
