@@ -1283,7 +1283,7 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(
     page.locator('iframe[title="Local T3 Code agent workspace"]'),
-  ).toHaveAttribute("src", "http://127.0.0.1:41235");
+  ).toHaveAttribute("src", "http://localhost:41235");
   await page.screenshot({
     path: test.info().outputPath("agent-workspace.png"),
     fullPage: true,

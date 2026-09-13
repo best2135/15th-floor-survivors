@@ -6,19 +6,25 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 const STORAGE_KEY = "team-workspace:t3-environment-url";
-const DEFAULT_URL = "http://127.0.0.1:41235";
+const DEFAULT_URL = "http://localhost:41235";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 function environmentUrl(value: string) {
   const url = new URL(value.trim());
-  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  const loopback = LOOPBACK_HOSTS.has(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
     throw new Error("Use HTTPS, or an HTTP loopback address on this computer.");
+  }
+  if (loopback && LOOPBACK_HOSTS.has(window.location.hostname)) {
+    url.hostname = window.location.hostname;
   }
   return url.origin;
 }
 
 export function AgentWorkspace() {
-  const initial = localStorage.getItem(STORAGE_KEY) || DEFAULT_URL;
+  const initial = environmentUrl(
+    localStorage.getItem(STORAGE_KEY) || DEFAULT_URL,
+  );
   const [draftUrl, setDraftUrl] = useState(initial);
   const [url, setUrl] = useState(initial);
   const [reload, setReload] = useState(0);
