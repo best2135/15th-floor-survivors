@@ -19,7 +19,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import type { CollaborationSession, Member, Workspace } from "@/lib/contracts";
+import type {
+  CollaborationSession,
+  Member,
+  SessionIdea,
+  Workspace,
+} from "@/lib/contracts";
 
 function initials(name: string) {
   return name
@@ -33,11 +38,13 @@ function initials(name: string) {
 export function NewSessionDialog({
   open,
   workspace,
+  sourceIdea,
   onOpenChange,
   onCreated,
 }: {
   open: boolean;
   workspace: Workspace;
+  sourceIdea?: SessionIdea | null;
   onOpenChange: (open: boolean) => void;
   onCreated: (session: CollaborationSession) => void;
 }) {
@@ -52,12 +59,12 @@ export function NewSessionDialog({
 
   useEffect(() => {
     if (!open) return;
-    setTitle("");
+    setTitle(sourceIdea?.title || "");
     setWorkflow("prompt");
     setPermissionMode("workspace_write");
     setParticipants(workspace.members.map((member) => member.id));
     setError("");
-  }, [open, workspace.members]);
+  }, [open, sourceIdea, workspace.members]);
 
   function toggleParticipant(member: Member) {
     if (member.id === workspace.current_member.id) return;
@@ -82,6 +89,7 @@ export function NewSessionDialog({
           workflow,
           permission_mode: permissionMode,
           participant_ids: participants,
+          source_idea_id: sourceIdea?.id || null,
         },
       );
       onCreated(session);
@@ -99,9 +107,18 @@ export function NewSessionDialog({
         <DialogHeader>
           <DialogTitle>Start a session</DialogTitle>
           <DialogDescription>
-            Choose how the team will think and deliver together.
+            {sourceIdea
+              ? "Choose how the team will develop this accepted idea."
+              : "Choose how the team will think and deliver together."}
           </DialogDescription>
         </DialogHeader>
+        {sourceIdea && (
+          <div className="source-idea-preview">
+            <span>Accepted idea · revision {sourceIdea.revision}</span>
+            <strong>{sourceIdea.title}</strong>
+            <p>{sourceIdea.body}</p>
+          </div>
+        )}
         <label>
           Session title
           <Input

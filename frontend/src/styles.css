@@ -851,6 +851,26 @@ h1 {
   max-width: 610px;
   background: var(--panel);
 }
+.source-idea-preview {
+  display: grid;
+  gap: 4px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--background);
+}
+.source-idea-preview span,
+.source-idea-preview p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.source-idea-preview strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.source-idea-preview p {
+  line-height: 1.45;
+}
 .new-session-dialog > label,
 .participant-picker {
   display: grid;
@@ -949,6 +969,21 @@ h1 {
 .session-header h1 {
   margin-top: 7px;
   font-size: 20px;
+}
+.session-source-idea {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.session-source-idea strong {
+  color: var(--foreground);
+  font-weight: 550;
+}
+.session-source-idea small {
+  padding-left: 3px;
 }
 .promotion-warning {
   display: flex;
@@ -1301,6 +1336,10 @@ h1 {
 .idea-actions [data-slot="button"] svg {
   width: 14px;
   height: 14px;
+}
+.idea-start-session {
+  width: 100%;
+  margin-top: 8px;
 }
 .rail-empty,
 .session-loading {

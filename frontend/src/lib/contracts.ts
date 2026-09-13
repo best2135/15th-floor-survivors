@@ -25,6 +25,8 @@ export type CollaborationSessionSummary = {
   status: "active" | "archived";
   created_by: Member;
   participant_ids: string[];
+  source_idea_id: string | null;
+  source_idea_revision: number | null;
   created_at: string;
   last_event_at: string | null;
 };
@@ -91,6 +93,7 @@ export type SessionIdea = {
   title: string;
   body: string;
   status: "draft" | "accepted" | "rejected";
+  revision: number;
   created_at: string;
   updated_at: string;
 };
@@ -114,6 +117,7 @@ export type CollaborationSession = {
   prompt_requests: PromptRequest[];
   permission_requests: PermissionRequest[];
   ideas: SessionIdea[];
+  source_idea: SessionIdea | null;
   promotion: {
     promoted_by: Member;
     event_ids: string[];

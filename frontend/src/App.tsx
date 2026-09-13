@@ -26,6 +26,7 @@ import type {
   CollaborationSession,
   CollaborationSessionSummary,
   ReviewHandoffSummary,
+  SessionIdea,
   Workspace,
 } from "@/lib/contracts";
 
@@ -55,6 +56,7 @@ export default function App() {
     null,
   );
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [sourceIdea, setSourceIdea] = useState<SessionIdea | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -240,6 +242,10 @@ export default function App() {
               workspace={workspace}
               coordinator={coordinator}
               onOpenDelivery={() => setPage("plans")}
+              onStartFromIdea={(idea) => {
+                setSourceIdea(idea);
+                setNewSessionOpen(true);
+              }}
             />
           ) : page === "team" ? (
             <TeamOverview
@@ -275,7 +281,11 @@ export default function App() {
       <NewSessionDialog
         open={newSessionOpen}
         workspace={workspace}
-        onOpenChange={setNewSessionOpen}
+        sourceIdea={sourceIdea}
+        onOpenChange={(open) => {
+          setNewSessionOpen(open);
+          if (!open) setSourceIdea(null);
+        }}
         onCreated={(created: CollaborationSession) => {
           setSessions((current) => [
             created.session,

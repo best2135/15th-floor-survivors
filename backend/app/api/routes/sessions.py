@@ -133,6 +133,7 @@ def idea_view(db: Session, idea: Idea) -> dict:
         "title": idea.title,
         "body": idea.body,
         "status": idea.status,
+        "revision": idea.revision,
         "created_at": idea.created_at,
         "updated_at": idea.updated_at,
     }
@@ -214,6 +215,8 @@ def session_summary(db: Session, record: CollaborationSession) -> dict:
         "status": record.status,
         "created_by": public_member(creator),
         "participant_ids": participant_ids(db, record.id),
+        "source_idea_id": record.source_idea_id,
+        "source_idea_revision": record.source_idea_revision,
         "created_at": record.created_at,
         "last_event_at": last_event_at,
     }
@@ -254,6 +257,9 @@ def session_view(db: Session, record: CollaborationSession) -> dict:
         .order_by(col(Idea.created_at).desc())
     ).all()
     promotion = db.get(SessionPromotion, record.id)
+    source_idea = (
+        db.get(Idea, record.source_idea_id) if record.source_idea_id else None
+    )
     return {
         "session": session_summary(db, record),
         "participants": [
@@ -265,6 +271,7 @@ def session_view(db: Session, record: CollaborationSession) -> dict:
             permission_view(db, request) for request in permissions
         ],
         "ideas": [idea_view(db, idea) for idea in ideas],
+        "source_idea": idea_view(db, source_idea) if source_idea else None,
         "promotion": promotion_view(db, promotion) if promotion else None,
         "warnings": session_warnings(record, list(prompts)),
     }
@@ -356,6 +363,7 @@ def create_session(
             existing.title != data.title
             or existing.workflow != data.workflow
             or existing.permission_mode != data.permission_mode
+            or existing.source_idea_id != data.source_idea_id
             or set(summary["participant_ids"]) != set(data.participant_ids)
         ):
             raise HTTPException(409, "This session key has other content.")
@@ -373,6 +381,21 @@ def create_session(
         raise HTTPException(
             422, "Every participant must be a workspace member."
         )
+    source_idea = (
+        db.get(Idea, data.source_idea_id) if data.source_idea_id else None
+    )
+    source_session = (
+        db.get(CollaborationSession, source_idea.session_id)
+        if source_idea
+        else None
+    )
+    if data.source_idea_id is not None and (
+        source_idea is None
+        or source_session is None
+        or source_session.workspace_id != member.workspace_id
+        or source_idea.status != "accepted"
+    ):
+        raise HTTPException(422, "Choose an accepted idea in this workspace.")
     record = CollaborationSession(
         workspace_id=member.workspace_id,
         session_key=data.session_key,
@@ -380,6 +403,8 @@ def create_session(
         workflow=data.workflow,
         permission_mode=data.permission_mode,
         created_by_id=member.id,
+        source_idea_id=source_idea.id if source_idea else None,
+        source_idea_revision=source_idea.revision if source_idea else None,
     )
     db.add(record)
     db.flush()
@@ -395,8 +420,21 @@ def create_session(
         record,
         event_key="session-created",
         kind="system",
-        body=f"{member.name} created this {data.workflow} session.",
+        body=(
+            f"{member.name} started this {data.workflow} session from "
+            f"the accepted idea “{source_idea.title}”."
+            if source_idea
+            else f"{member.name} created this {data.workflow} session."
+        ),
         author_member_id=member.id,
+        data=(
+            {
+                "source_idea_id": str(source_idea.id),
+                "source_idea_revision": source_idea.revision,
+            }
+            if source_idea
+            else None
+        ),
     )
     db.commit()
     db.refresh(record)
@@ -901,6 +939,7 @@ def edit_idea(
         raise HTTPException(409, "Only draft ideas can be edited.")
     idea.title = data.title
     idea.body = data.body
+    idea.revision += 1
     idea.updated_at = now()
     db.add(idea)
     db.commit()
@@ -929,6 +968,8 @@ def update_idea_status(
         raise HTTPException(404, "Idea not found.")
     if idea.status == data.status:
         return idea_view(db, idea)
+    if idea.status != "draft":
+        raise HTTPException(409, "Decided ideas are immutable.")
     idea.status = data.status
     idea.updated_at = now()
     db.add(idea)
@@ -939,7 +980,11 @@ def update_idea_status(
         kind="idea",
         body=f"{coordinator.name} marked “{idea.title}” {data.status}.",
         author_member_id=coordinator.id,
-        data={"idea_id": str(idea.id), "status": data.status},
+        data={
+            "idea_id": str(idea.id),
+            "status": data.status,
+            "revision": idea.revision,
+        },
     )
     db.commit()
     db.refresh(idea)

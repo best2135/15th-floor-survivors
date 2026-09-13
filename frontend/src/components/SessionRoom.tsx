@@ -37,6 +37,7 @@ import type {
   PermissionRequest,
   PromptRequest,
   SessionEvent,
+  SessionIdea,
   Workspace,
 } from "@/lib/contracts";
 
@@ -60,11 +61,13 @@ export function SessionRoom({
   workspace,
   coordinator,
   onOpenDelivery,
+  onStartFromIdea,
 }: {
   sessionId: string;
   workspace: Workspace;
   coordinator: boolean;
   onOpenDelivery: () => void;
+  onStartFromIdea: (idea: SessionIdea) => void;
 }) {
   const [detail, setDetail] = useState<CollaborationSession | null>(null);
   const [environments, setEnvironments] = useState<LocalEnvironment[]>([]);
@@ -331,6 +334,14 @@ export function SessionRoom({
               <span>best2135/15th-floor-survivors</span>
             </div>
             <h1>{detail.session.title}</h1>
+            {detail.source_idea && (
+              <div className="session-source-idea">
+                <Lightbulb size={14} />
+                <span>From accepted idea</span>
+                <strong>{detail.source_idea.title}</strong>
+                <small>Revision {detail.session.source_idea_revision}</small>
+              </div>
+            )}
           </div>
           {detail.session.workflow === "prompt" && coordinator ? (
             <Button
@@ -561,6 +572,17 @@ export function SessionRoom({
                 </div>
                 <p>{idea.body}</p>
                 <span>By {idea.author.name}</span>
+                {idea.status === "accepted" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="idea-start-session"
+                    aria-label={`Start session from ${idea.title}`}
+                    onClick={() => onStartFromIdea(idea)}
+                  >
+                    Start session <ChevronRight size={14} />
+                  </Button>
+                )}
                 {coordinator && idea.status === "draft" && (
                   <div className="idea-actions">
                     <Button

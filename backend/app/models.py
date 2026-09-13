@@ -8,8 +8,10 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    ForeignKey,
     Index,
     UniqueConstraint,
+    Uuid,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -92,6 +94,10 @@ class CollaborationSession(SQLModel, table=True):
         CheckConstraint("workflow IN ('prompt', 'structured')"),
         CheckConstraint("permission_mode IN ('read_only', 'workspace_write')"),
         CheckConstraint("status IN ('active', 'archived')"),
+        CheckConstraint(
+            "(source_idea_id IS NULL AND source_idea_revision IS NULL) OR "
+            "(source_idea_id IS NOT NULL AND source_idea_revision > 0)"
+        ),
         UniqueConstraint("workspace_id", "session_key"),
     )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
@@ -102,6 +108,19 @@ class CollaborationSession(SQLModel, table=True):
     permission_mode: str
     status: str = "active"
     created_by_id: UUID = Field(foreign_key="member.id")
+    source_idea_id: UUID | None = Field(
+        default=None,
+        sa_column=Column(
+            Uuid(),
+            ForeignKey(
+                "idea.id",
+                name="fk_collaboration_session_source_idea_id",
+                use_alter=True,
+            ),
+            nullable=True,
+        ),
+    )
+    source_idea_revision: int | None = None
     created_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -274,6 +293,7 @@ class Idea(SQLModel, table=True):
     title: str
     body: str
     status: str = "draft"
+    revision: int = Field(default=1, ge=1)
     created_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -923,6 +943,7 @@ class CollaborationSessionCreate(SQLModel):
     workflow: Literal["prompt", "structured"]
     permission_mode: Literal["read_only", "workspace_write"]
     participant_ids: list[UUID] = Field(min_length=1, max_length=3)
+    source_idea_id: UUID | None = None
 
     @model_validator(mode="after")
     def valid_participants(self) -> Self:
@@ -995,6 +1016,8 @@ class CollaborationSessionSummary(SQLModel):
     status: Literal["active", "archived"]
     created_by: PublicMember
     participant_ids: list[UUID]
+    source_idea_id: UUID | None
+    source_idea_revision: int | None
     created_at: datetime
     last_event_at: datetime | None
 
@@ -1066,6 +1089,7 @@ class IdeaView(SQLModel):
     title: str
     body: str
     status: Literal["draft", "accepted", "rejected"]
+    revision: int
     created_at: datetime
     updated_at: datetime
 
@@ -1097,6 +1121,7 @@ class CollaborationSessionView(SQLModel):
     prompt_requests: list[PromptRequestView]
     permission_requests: list[PermissionRequestView]
     ideas: list[IdeaView]
+    source_idea: IdeaView | None
     promotion: SessionPromotionView | None
     warnings: list[str]
 

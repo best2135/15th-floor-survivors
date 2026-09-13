@@ -1208,4 +1208,24 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     path: test.info().outputPath("promotion-context.png"),
     fullPage: true,
   });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start session from Readiness summary" })
+    .click();
+  await expect(page.getByLabel("Session title")).toHaveValue(
+    "Readiness summary",
+  );
+  await expect(page.getByText("Accepted idea · revision 1")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Start session", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Readiness summary" }),
+  ).toBeVisible();
+  await expect(page.getByText("From accepted idea")).toBeVisible();
+  await expect(page.getByText("Revision 1")).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("idea-session.png"),
+    fullPage: true,
+  });
 });

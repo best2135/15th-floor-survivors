@@ -137,6 +137,21 @@ def test_shared_session_messages_prompts_and_internal_ideas():
         },
     )
     assert edited.status_code == 200
+    assert edited.json()["revision"] == 2
+    sourced_session = {
+        "session_key": "guided-setup-room",
+        "title": "Guided project setup",
+        "workflow": "prompt",
+        "permission_mode": "workspace_write",
+        "participant_ids": [member_ids["Drew"], member_ids["Alice"]],
+        "source_idea_id": idea_id,
+    }
+    assert (
+        coordinator.post(
+            "/api/collaboration-sessions", json=sourced_session
+        ).status_code
+        == 422
+    )
     assert (
         bob.patch(
             f"/api/ideas/{idea_id}",
@@ -155,6 +170,26 @@ def test_shared_session_messages_prompts_and_internal_ideas():
     )
     assert accepted.status_code == 200
     assert accepted.json()["status"] == "accepted"
+    assert accepted.json()["revision"] == 2
+    assert (
+        coordinator.post(
+            f"/api/ideas/{idea_id}/status", json={"status": "rejected"}
+        ).status_code
+        == 409
+    )
+    converted = coordinator.post(
+        "/api/collaboration-sessions", json=sourced_session
+    )
+    assert converted.status_code == 201, converted.text
+    assert converted.json()["source_idea"]["id"] == idea_id
+    assert converted.json()["session"]["source_idea_revision"] == 2
+    assert converted.json()["events"][0]["data"]["source_idea_id"] == idea_id
+    assert (
+        coordinator.post(
+            "/api/collaboration-sessions", json=sourced_session
+        ).status_code
+        == 200
+    )
     assert (
         alice.patch(
             f"/api/ideas/{idea_id}",
@@ -190,7 +225,7 @@ def test_shared_session_messages_prompts_and_internal_ideas():
     assert sequences == list(range(1, len(sequences) + 1))
     assert detail["ideas"][0]["status"] == "accepted"
     assert detail["prompt_requests"][0]["status"] == "approved"
-    assert len(coordinator.get("/api/collaboration-sessions").json()) == 1
+    assert len(coordinator.get("/api/collaboration-sessions").json()) == 2
 
 
 def test_structured_session_rejects_agent_prompts():
