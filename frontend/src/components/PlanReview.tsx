@@ -252,9 +252,6 @@ export function PlanReview({
 
   const selectedTeam = teams.find((team) => team.id === teamId);
   const completeMappings = members.every((member) => mappings[member.id]);
-  const hasDependencies = draft?.tasks.some(
-    (task) => task.dependencies.length > 0,
-  );
 
   return (
     <div className="plan-page">
@@ -596,11 +593,6 @@ export function PlanReview({
                   </CardContent>
                 </Card>
               ))}
-              {hasDependencies && draft.status === "draft" && (
-                <p className="plan-warning">
-                  This proposal stays draft until dependency publishing lands.
-                </p>
-              )}
               {draft.sync_error && (
                 <p className="error" role="alert">
                   {draft.sync_error}
@@ -619,9 +611,7 @@ export function PlanReview({
                         Save changes
                       </Button>
                       <Button
-                        disabled={
-                          busy || !connection?.connected || hasDependencies
-                        }
+                        disabled={busy || !connection?.connected}
                         onClick={() => publish("approve")}
                       >
                         Approve and publish

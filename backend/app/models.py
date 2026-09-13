@@ -275,6 +275,53 @@ class SyncOperation(SQLModel, table=True):
     last_error: str | None = None
 
 
+class DependencySyncOperation(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("attempts >= 0"),
+        CheckConstraint(
+            "state IN "
+            "('pending', 'running', 'succeeded', 'failed', 'uncertain')"
+        ),
+    )
+    plan_item_id: UUID = Field(
+        primary_key=True,
+        foreign_key="planitem.id",
+    )
+    prerequisite_plan_item_id: UUID = Field(
+        primary_key=True,
+        foreign_key="planitem.id",
+    )
+    linear_relation_id: str | None = None
+    state: str = "pending"
+    attempts: int = 0
+    started_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    completed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    last_error: str | None = None
+
+
+class EarlyStartAuthorization(SQLModel, table=True):
+    plan_item_id: UUID = Field(
+        primary_key=True,
+        foreign_key="planitem.id",
+    )
+    prerequisite_plan_item_id: UUID = Field(
+        primary_key=True,
+        foreign_key="planitem.id",
+    )
+    contract: str
+    authorized_by_id: UUID = Field(foreign_key="member.id")
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
 class ContextRevision(SQLModel, table=True):
     __table_args__ = (
         CheckConstraint("revision > 0"),
@@ -818,6 +865,11 @@ class ClaimInput(SQLModel):
     worktree: WorkReference
 
 
+class EarlyStartInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    contract: Detail
+
+
 class AcknowledgmentInput(SQLModel):
     model_config = SQLModelConfig(extra="forbid")
     context_revision_id: UUID
@@ -857,6 +909,11 @@ class ClaimView(SQLModel):
     activity: SessionReport
     task: ClaimedTaskView
     context: ContextPackageView
+
+
+class NextClaimView(SQLModel):
+    claim: ClaimView | None
+    reason: str
 
 
 class TaskReportInput(SQLModel):
@@ -1017,6 +1074,23 @@ class ReviewHandoffView(SQLModel):
     merged_at: datetime | None
 
 
+class DependencyView(SQLModel):
+    task_id: UUID
+    key: str
+    title: str
+    linear_identifier: str | None
+    status: Literal["waiting", "early_start", "merged"]
+    reason: str
+    contract: str | None
+    shared_contracts: list[str]
+    evidence_url: str | None
+
+
+class TaskEligibilityView(SQLModel):
+    eligible: bool
+    reason: str
+
+
 class TaskDetailView(SQLModel):
     task: PlanItemView
     owner: PublicMember
@@ -1026,3 +1100,5 @@ class TaskDetailView(SQLModel):
     decisions: list[CoordinationDecisionView]
     reassignment: ReassignmentView | None
     handoff: ReviewHandoffView | None
+    dependencies: list[DependencyView]
+    eligibility: TaskEligibilityView

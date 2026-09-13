@@ -12,6 +12,7 @@ from backend.app.integrations.linear import (
 )
 from backend.app.models import (
     ContextRevision,
+    DependencySyncOperation,
     LinearAPIKeyInput,
     LinearConnection,
     LinearConnectionInput,
@@ -381,12 +382,6 @@ def approve_plan(proposal_id: UUID, coordinator: Coordinator, db: Db):
     )
     items = plan_items(db, proposal.id)
     if proposal.status == "draft":
-        if any(item.dependencies for item in items):
-            raise HTTPException(
-                409,
-                "Plans with dependencies stay draft until dependency "
-                "publishing is available.",
-            )
         if db.get(LinearConnection, coordinator.workspace_id) is None:
             raise HTTPException(409, "Connect Linear before approving a plan.")
         mapped_member_ids = set(
@@ -408,6 +403,7 @@ def approve_plan(proposal_id: UUID, coordinator: Coordinator, db: Db):
         proposal.approved_at = now()
         proposal.sync_state = "pending"
         db.add(proposal)
+        items_by_key = {item.key: item for item in items}
         for item in items:
             db.add(
                 ContextRevision(
@@ -424,6 +420,15 @@ def approve_plan(proposal_id: UUID, coordinator: Coordinator, db: Db):
                 )
             )
             db.add(SyncOperation(plan_item_id=item.id))
+            for dependency_key in item.dependencies:
+                db.add(
+                    DependencySyncOperation(
+                        plan_item_id=item.id,
+                        prerequisite_plan_item_id=items_by_key[
+                            dependency_key
+                        ].id,
+                    )
+                )
         db.commit()
     sync_plan(db, proposal)
     db.refresh(proposal)

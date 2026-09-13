@@ -139,6 +139,7 @@ export type TaskDetail = {
     title: string;
     description: string;
     acceptance_criteria: string[];
+    contracts: string[];
     linear_identifier: string | null;
     linear_url: string | null;
   };
@@ -149,4 +150,19 @@ export type TaskDetail = {
   decisions: Decision[];
   reassignment: Reassignment | null;
   handoff: ReviewHandoffSummary | null;
+  dependencies: {
+    task_id: string;
+    key: string;
+    title: string;
+    linear_identifier: string | null;
+    status: "waiting" | "early_start" | "merged";
+    reason: string;
+    contract: string | null;
+    shared_contracts: string[];
+    evidence_url: string | null;
+  }[];
+  eligibility: {
+    eligible: boolean;
+    reason: string;
+  };
 };

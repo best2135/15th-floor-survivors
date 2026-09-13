@@ -75,12 +75,16 @@ export function TaskDetails({
   const [requestKey, setRequestKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [earlyStartContracts, setEarlyStartContracts] = useState<
+    Record<string, string>
+  >({});
 
   useEffect(() => {
     if (!taskId) {
       setDetail(null);
       setError("");
       setReassigning(false);
+      setEarlyStartContracts({});
       return;
     }
     api<TaskDetail>(`/tasks/${taskId}`)
@@ -138,6 +142,31 @@ export function TaskDetails({
       setError((reason as Error).message);
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function authorizeEarlyStart(
+    dependency: TaskDetail["dependencies"][number],
+  ) {
+    if (!taskId) return;
+    const contract =
+      earlyStartContracts[dependency.task_id] || dependency.shared_contracts[0];
+    if (!contract) return;
+    setBusy(true);
+    setError("");
+    try {
+      setDetail(
+        await api<TaskDetail>(
+          `/tasks/${taskId}/dependencies/${dependency.task_id}/early-start`,
+          "POST",
+          { contract },
+        ),
+      );
+      await onChanged();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -202,6 +231,16 @@ export function TaskDetails({
                   Reassessment required
                 </Badge>
               )}
+              <Badge
+                variant="outline"
+                className={`status-pill ${
+                  detail.eligibility.eligible
+                    ? "status-joined"
+                    : "status-unknown"
+                }`}
+              >
+                {detail.eligibility.eligible ? "Eligible" : "Waiting"}
+              </Badge>
               {detail.task.linear_url && (
                 <a
                   href={detail.task.linear_url}
@@ -243,6 +282,117 @@ export function TaskDetails({
               <h3>Task context</h3>
               <p>{detail.context.context || "None"}</p>
             </section>
+            {detail.dependencies.length > 0 && (
+              <section className="context-section task-dependencies">
+                <h3>Dependencies</h3>
+                <p className="dependency-summary">
+                  {detail.eligibility.reason}
+                </p>
+                <div className="data-table">
+                  <Table aria-label="Task dependencies">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Prerequisite</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Reason</TableHead>
+                        {coordinator && <TableHead>Early start</TableHead>}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {detail.dependencies.map((dependency) => (
+                        <TableRow key={dependency.task_id}>
+                          <TableCell>
+                            <strong>{dependency.key}</strong>
+                            <span>{dependency.title}</span>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className={`status-pill ${
+                                dependency.status === "merged"
+                                  ? "status-joined"
+                                  : dependency.status === "early_start"
+                                    ? "status-early"
+                                    : "status-unknown"
+                              }`}
+                            >
+                              {dependency.status === "early_start"
+                                ? "Early start"
+                                : dependency.status[0].toUpperCase() +
+                                  dependency.status.slice(1)}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>{dependency.reason}</TableCell>
+                          {coordinator && (
+                            <TableCell>
+                              {dependency.status === "waiting" &&
+                              dependency.shared_contracts.length > 0 ? (
+                                <div className="early-start-action">
+                                  <Select
+                                    value={
+                                      earlyStartContracts[dependency.task_id] ||
+                                      dependency.shared_contracts[0]
+                                    }
+                                    onValueChange={(contract) =>
+                                      setEarlyStartContracts((current) => ({
+                                        ...current,
+                                        [dependency.task_id]: contract,
+                                      }))
+                                    }
+                                  >
+                                    <SelectTrigger
+                                      aria-label={`Contract for ${dependency.key}`}
+                                    >
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {dependency.shared_contracts.map(
+                                        (contract) => (
+                                          <SelectItem
+                                            key={contract}
+                                            value={contract}
+                                          >
+                                            {contract}
+                                          </SelectItem>
+                                        ),
+                                      )}
+                                    </SelectContent>
+                                  </Select>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      authorizeEarlyStart(dependency)
+                                    }
+                                  >
+                                    Authorize
+                                  </Button>
+                                </div>
+                              ) : dependency.evidence_url ? (
+                                <a
+                                  href={dependency.evidence_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Merge evidence <ExternalLink size={12} />
+                                </a>
+                              ) : (
+                                <span className="muted">
+                                  {dependency.status === "waiting"
+                                    ? "No shared contract"
+                                    : dependency.contract || "Authorized"}
+                                </span>
+                              )}
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </section>
+            )}
             {detail.claim && (
               <section className="context-section approved-spec">
                 <h3>Last reported activity</h3>
@@ -463,10 +613,6 @@ export function TaskDetails({
                 items={detail.context.acceptance_criteria}
               />
               <DetailList title="Contracts" items={detail.context.contracts} />
-              <DetailList
-                title="Dependencies"
-                items={detail.context.dependencies}
-              />
               <DetailList
                 title="Upstream evidence"
                 items={detail.context.upstream_evidence}

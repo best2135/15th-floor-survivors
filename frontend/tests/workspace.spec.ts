@@ -557,6 +557,23 @@ test("team tables open claimed task context", async ({ page }) => {
         ],
         reassignment: null,
         handoff: null,
+        dependencies: [
+          {
+            task_id: "741e2655-c50d-41cb-8730-b90386d52d97",
+            key: "claim-contract",
+            title: "Publish the claim contract",
+            linear_identifier: "PRO-6",
+            status: "waiting",
+            reason: "Waiting for claim-contract to merge.",
+            contract: null,
+            shared_contracts: ["POST /api/agent/claims is idempotent."],
+            evidence_url: null,
+          },
+        ],
+        eligibility: {
+          eligible: false,
+          reason: "Waiting for claim-contract to merge.",
+        },
       },
     }),
   );
@@ -570,9 +587,14 @@ test("team tables open claimed task context", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByText("Acknowledged r1")).toBeVisible();
   await expect(page.getByText("Reassessment required")).toBeVisible();
+  await expect(
+    page.getByRole("table", { name: "Task dependencies" }),
+  ).toBeVisible();
+  await expect(page.getByText("Publish the claim contract")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Authorize" })).toBeVisible();
   await expect(page.getByText("Approved spec")).toBeVisible();
   await expect(
-    page.getByText("POST /api/agent/claims is idempotent."),
+    page.getByText("POST /api/agent/claims is idempotent.").last(),
   ).toBeVisible();
   await expect(
     page.getByText("The shared response shape must change.").first(),
@@ -829,6 +851,12 @@ test("coordinator reassigns unfinished work after an uncertain sync", async ({
         reports: [],
         decisions: [],
         reassignment,
+        handoff: null,
+        dependencies: [],
+        eligibility: {
+          eligible: true,
+          reason: "This task has no prerequisites.",
+        },
       },
     }),
   );
@@ -1034,6 +1062,11 @@ test("review handoff shows GitHub evidence and policy violations", async ({
         decisions: [],
         reassignment: null,
         handoff,
+        dependencies: [],
+        eligibility: {
+          eligible: true,
+          reason: "This task has no prerequisites.",
+        },
       },
     }),
   );

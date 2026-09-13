@@ -80,8 +80,9 @@ The coordinator's Codex can submit a draft with the `submit_plan` MCP tool. A
 human coordinator edits and approves that draft in the app. Approved tasks are
 published through durable sync operations. An uncertain provider response is
 reconciled by the task's private marker before another create is attempted.
-Plans containing dependencies remain drafts until issue #8 adds dependency
-publication and execution rules.
+Dependency edges publish as Linear blocking relations before a batch becomes
+claimable. A prerequisite needs confirmed GitHub merge evidence unless the
+coordinator authorizes an early start against a contract shared by both tasks.
 
 This private MVP uses one coordinator-owned personal API key. OAuth is required
 before distributing the app to unrelated workspaces. Real Linear verification
@@ -103,6 +104,8 @@ evidence; third-party Checks API results require a GitHub App. GitHub remains
 authoritative for checks, peer approval,
 and merge state. The app never merges automatically; it records policy violations
 factually and retries Linear completion when provider confirmation is uncertain.
+After a handoff, `claim_next_task` claims the owner's next eligible task once.
+When none is ready, it reports that result and tells the session to stop.
 
 ## Project layout
 
