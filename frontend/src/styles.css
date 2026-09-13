@@ -549,6 +549,11 @@ h1 {
   background: var(--amber-bg);
   color: var(--amber-text);
 }
+.status-early {
+  border-color: var(--blue-border);
+  background: var(--blue-bg);
+  color: var(--blue-text);
+}
 .status-idle {
   border-color: var(--border);
   background: var(--secondary);
@@ -1004,6 +1009,45 @@ h1 {
 }
 .task-reports {
   min-width: 0;
+}
+.task-dependencies {
+  min-width: 0;
+}
+.task-dependencies .data-table {
+  overflow-x: auto;
+}
+.task-dependencies > h3 {
+  margin-bottom: 4px;
+}
+.task-dependencies .dependency-summary {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+.task-dependencies [data-slot="table"] {
+  min-width: 700px;
+}
+.task-dependencies td > strong,
+.task-dependencies td > span,
+.task-dependencies td > a {
+  display: block;
+}
+.task-dependencies td > span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.task-dependencies td > a {
+  color: var(--blue-text);
+}
+.early-start-action {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 8px;
+  width: 190px;
+}
+.early-start-action [data-slot="select-trigger"] {
+  width: 100%;
 }
 .task-reports [data-slot="table"] {
   min-width: 580px;

@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlmodel import Session, col, select
 
+from backend.app.dependencies import dependency_views, task_eligibility
 from backend.app.models import (
     AgentCredential,
     ContextRevision,
@@ -91,6 +92,21 @@ def claim_view(db: Session, claim: TaskClaim) -> dict:
         if claim.acknowledged_context_revision_id
         else None
     )
+    package = context_view(context)
+    dependencies = dependency_views(db, task)
+    package["upstream_evidence"] = [
+        *package["upstream_evidence"],
+        *(
+            f"{item['key']} merged: {item['evidence_url']}"
+            for item in dependencies
+            if item["status"] == "merged" and item["evidence_url"]
+        ),
+        *(
+            f"{item['key']} early start: {item['contract']}"
+            for item in dependencies
+            if item["status"] == "early_start"
+        ),
+    ]
     return {
         "id": claim.id,
         "status": claim.status,
@@ -110,7 +126,7 @@ def claim_view(db: Session, claim: TaskClaim) -> dict:
             "owner_member_id": task.suggested_owner_member_id,
             "linear_identifier": task.linear_identifier,
         },
-        "context": context_view(context),
+        "context": package,
     }
 
 
@@ -366,4 +382,6 @@ def task_detail_view(db: Session, task_id: UUID, workspace_id: int) -> dict:
         "decisions": decision_views_for_task(db, task.id),
         "reassignment": reassignment_for_task(db, task.id),
         "handoff": handoff_for_task(db, task.id),
+        "dependencies": dependency_views(db, task),
+        "eligibility": task_eligibility(db, task),
     }

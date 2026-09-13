@@ -1,5 +1,5 @@
 from copy import deepcopy
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -7,7 +7,12 @@ from sqlmodel import Session, select
 from backend.app.core.db import engine
 from backend.app.integrations.linear import LinearUncertainError
 from backend.app.main import app
-from backend.app.models import LinearConnection, PlanProposal
+from backend.app.models import (
+    LinearConnection,
+    PlanProposal,
+    ReviewHandoff,
+    TaskClaim,
+)
 
 API_KEY = "lin_api_test_key_with_enough_characters"
 INSPECTION = {
@@ -270,7 +275,7 @@ def test_agent_submits_draft_and_only_coordinator_approves(monkeypatch):
     )
 
 
-def test_dependencies_stay_draft_and_uncertain_sync_reconciles(monkeypatch):
+def test_dependencies_publish_and_uncertain_sync_reconciles(monkeypatch):
     coordinator, _, _, members = setup_team()
     connect_linear(coordinator, members, monkeypatch)
     agent = agent_client(coordinator)
@@ -278,16 +283,49 @@ def test_dependencies_stay_draft_and_uncertain_sync_reconciles(monkeypatch):
     cyclic["tasks"][0]["dependencies"] = ["settings-ui"]
     cyclic["submission_key"] = "cyclic-plan-v1"
     assert agent.post("/api/agent/plans", json=cyclic).status_code == 422
-    blocked = agent.post(
+    related = []
+    monkeypatch.setattr(
+        "backend.app.plan_sync.create_issue",
+        lambda _key, _team, item, _owner, _marker: {
+            "id": f"linear-{item.key}",
+            "identifier": f"PRO-{item.position + 1}",
+            "url": f"https://linear.app/product/issue/PRO-{item.position + 1}",
+        },
+    )
+
+    def uncertain_relation(_key, prerequisite, dependent):
+        related.append((prerequisite, dependent))
+        raise LinearUncertainError("Linear did not confirm the relation.")
+
+    monkeypatch.setattr(
+        "backend.app.plan_sync.create_block_relation",
+        uncertain_relation,
+    )
+    proposal_with_dependency = agent.post(
         "/api/agent/plans",
         json=proposal_payload(members, dependencies=["settings-api"]),
     ).json()
-    response = coordinator.post(f"/api/plans/{blocked['id']}/approve")
-    assert response.status_code == 409
-    assert (
-        coordinator.get(f"/api/plans/{blocked['id']}").json()["status"]
-        == "draft"
+    response = coordinator.post(
+        f"/api/plans/{proposal_with_dependency['id']}/approve"
     )
+    assert response.status_code == 200
+    assert response.json()["sync_state"] == "uncertain"
+    assert related == [("linear-settings-api", "linear-settings-ui")]
+    monkeypatch.setattr(
+        "backend.app.plan_sync.create_block_relation",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("uncertain relations must reconcile first")
+        ),
+    )
+    monkeypatch.setattr(
+        "backend.app.plan_sync.find_block_relation",
+        lambda *_args: "relation-1",
+    )
+    retried_dependency = coordinator.post(
+        f"/api/plans/{proposal_with_dependency['id']}/sync"
+    )
+    assert retried_dependency.status_code == 200
+    assert retried_dependency.json()["sync_state"] == "synced"
 
     payload = proposal_payload(members)
     payload["submission_key"] = "safe-retry-v1"
@@ -351,3 +389,205 @@ def test_dependencies_stay_draft_and_uncertain_sync_reconciles(monkeypatch):
     ]
     with Session(engine) as db:
         assert db.get(PlanProposal, UUID(proposal["id"])).status == "approved"
+
+
+def test_dependencies_block_release_and_allow_coordinator_early_start(
+    monkeypatch,
+):
+    coordinator, alice, _, members = setup_team()
+    connect_linear(coordinator, members, monkeypatch)
+    drew = next(member for member in members if member["name"] == "Drew")
+    alice_member = next(
+        member for member in members if member["name"] == "Alice"
+    )
+    monkeypatch.setattr(
+        "backend.app.plan_sync.create_issue",
+        lambda _key, _team, item, _owner, _marker: {
+            "id": f"linear-{item.key}",
+            "identifier": f"PRO-{item.position + 1}",
+            "url": f"https://linear.app/product/issue/PRO-{item.position + 1}",
+        },
+    )
+    monkeypatch.setattr(
+        "backend.app.plan_sync.create_block_relation",
+        lambda *_args: str(uuid4()),
+    )
+    from backend.app.api.routes import claims
+
+    owners = {
+        "linear-foundation": "linear-drew",
+        "linear-parallel-ui": "linear-alice",
+        "linear-rollout-ui": "linear-alice",
+    }
+    monkeypatch.setattr(
+        claims,
+        "issue_owner",
+        lambda _key, issue_id: {
+            "team_id": "linear-team-1",
+            "assignee_id": owners[issue_id],
+        },
+    )
+    coordinator_agent = agent_client(coordinator)
+    alice_agent = agent_client(alice)
+    sessions = {"Drew": str(uuid4()), "Alice": str(uuid4())}
+    for name, agent in (
+        ("Drew", coordinator_agent),
+        ("Alice", alice_agent),
+    ):
+        assert (
+            agent.post(
+                "/api/agent/work-sessions",
+                json={"id": sessions[name], "label": f"{name} Codex"},
+            ).status_code
+            == 200
+        )
+    shared_contract = "GET /api/foundation returns the approved schema."
+    proposal = coordinator_agent.post(
+        "/api/agent/plans",
+        json={
+            "submission_key": "dependency-batch-v1",
+            "title": "Dependency batch",
+            "tasks": [
+                {
+                    "key": "foundation",
+                    "title": "Build foundation",
+                    "description": "Publish the shared API.",
+                    "acceptance_criteria": ["The contract is verified."],
+                    "suggested_owner_member_id": drew["id"],
+                    "owner_rationale": "Owns the API.",
+                    "context": "Publish the shared contract.",
+                    "contracts": [shared_contract],
+                    "dependencies": [],
+                },
+                {
+                    "key": "parallel-ui",
+                    "title": "Build parallel UI",
+                    "description": "Use the agreed contract.",
+                    "acceptance_criteria": ["The UI uses the contract."],
+                    "suggested_owner_member_id": alice_member["id"],
+                    "owner_rationale": "Owns the UI.",
+                    "context": "Work against the stable contract.",
+                    "contracts": [shared_contract],
+                    "dependencies": ["foundation"],
+                },
+                {
+                    "key": "rollout-ui",
+                    "title": "Roll out the UI",
+                    "description": "Use the merged API.",
+                    "acceptance_criteria": ["The merged API is used."],
+                    "suggested_owner_member_id": alice_member["id"],
+                    "owner_rationale": "Owns the UI.",
+                    "context": "Wait for merge evidence.",
+                    "contracts": [shared_contract],
+                    "dependencies": ["foundation"],
+                },
+            ],
+        },
+    ).json()
+    tasks = coordinator.post(f"/api/plans/{proposal['id']}/approve").json()[
+        "tasks"
+    ]
+    by_key = {task["key"]: task for task in tasks}
+
+    no_work = alice_agent.post(
+        f"/api/agent/work-sessions/{sessions['Alice']}/claims/next",
+        json={},
+    )
+    assert no_work.status_code == 200
+    assert no_work.json() == {
+        "claim": None,
+        "reason": "No eligible assigned work remains. Stop this session.",
+    }
+    blocked_detail = alice.get(
+        f"/api/tasks/{by_key['parallel-ui']['id']}"
+    ).json()
+    assert blocked_detail["eligibility"]["eligible"] is False
+    assert blocked_detail["dependencies"][0]["status"] == "waiting"
+    early_start_url = (
+        f"/api/tasks/{by_key['parallel-ui']['id']}/dependencies/"
+        f"{by_key['foundation']['id']}/early-start"
+    )
+    assert (
+        alice.post(
+            early_start_url, json={"contract": shared_contract}
+        ).status_code
+        == 403
+    )
+    assert (
+        coordinator_agent.post(
+            early_start_url,
+            json={"contract": shared_contract},
+        ).status_code
+        == 401
+    )
+    authorized = coordinator.post(
+        early_start_url,
+        json={"contract": shared_contract},
+    )
+    assert authorized.status_code == 200
+    assert authorized.json()["dependencies"][0]["status"] == "early_start"
+
+    parallel = alice_agent.post(
+        f"/api/agent/work-sessions/{sessions['Alice']}/claims/next",
+        json={},
+    ).json()["claim"]
+    assert parallel["task"]["key"] == "parallel-ui"
+    assert parallel["context"]["upstream_evidence"] == [
+        f"foundation early start: {shared_contract}"
+    ]
+    foundation = coordinator_agent.post(
+        f"/api/agent/work-sessions/{sessions['Drew']}/claims",
+        json={
+            "task_id": by_key["foundation"]["id"],
+            "branch": "codex/foundation",
+            "worktree": ".worktrees/foundation",
+        },
+    ).json()
+    with Session(engine) as db:
+        parallel_claim = db.get(TaskClaim, UUID(parallel["id"]))
+        foundation_claim = db.get(TaskClaim, UUID(foundation["id"]))
+        assert parallel_claim is not None and foundation_claim is not None
+        parallel_claim.status = "released"
+        foundation_claim.status = "released"
+        db.add(parallel_claim)
+        db.add(foundation_claim)
+        db.add(
+            ReviewHandoff(
+                claim_id=parallel_claim.id,
+                context_revision_id=parallel_claim.context_revision_id,
+                repository_id="repo-1",
+                pull_request_id="pr-parallel",
+                pull_number=1,
+                pull_request_url="https://github.com/acme/repo/pull/1",
+                base_branch="main",
+                head_branch=parallel_claim.branch,
+                head_sha="parallel-head",
+            )
+        )
+        db.add(
+            ReviewHandoff(
+                claim_id=foundation_claim.id,
+                context_revision_id=foundation_claim.context_revision_id,
+                repository_id="repo-1",
+                pull_request_id="pr-foundation",
+                pull_number=2,
+                pull_request_url="https://github.com/acme/repo/pull/2",
+                base_branch="main",
+                head_branch=foundation_claim.branch,
+                head_sha="foundation-head",
+                status="merged",
+                policy_status="compliant",
+                merge_commit_sha="foundation-merge",
+            )
+        )
+        db.commit()
+
+    rollout = alice_agent.post(
+        f"/api/agent/work-sessions/{sessions['Alice']}/claims/next",
+        json={},
+    )
+    assert rollout.status_code == 200
+    assert rollout.json()["claim"]["task"]["key"] == "rollout-ui"
+    assert rollout.json()["claim"]["context"]["upstream_evidence"] == [
+        "foundation merged: https://github.com/acme/repo/pull/2"
+    ]

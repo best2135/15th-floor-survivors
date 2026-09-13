@@ -204,6 +204,88 @@ def find_issue(
     return issue_fields(issues[0], LinearAPIError) if issues else None
 
 
+def find_block_relation(
+    api_key: str,
+    prerequisite_issue_id: str,
+    dependent_issue_id: str,
+) -> str | None:
+    data = graphql(
+        api_key,
+        """
+        query FindBlockRelation($issueId: String!) {
+          issue(id: $issueId) {
+            relations(first: 250) {
+              nodes { id type relatedIssue { id } }
+            }
+          }
+        }
+        """,
+        {"issueId": prerequisite_issue_id},
+    )
+    issue = data.get("issue")
+    relations = issue.get("relations") if isinstance(issue, dict) else None
+    nodes = relations.get("nodes") if isinstance(relations, dict) else None
+    if not isinstance(nodes, list):
+        raise LinearAPIError("Linear returned invalid issue relations.")
+    matches = [
+        relation
+        for relation in nodes
+        if isinstance(relation, dict)
+        and relation.get("type") == "blocks"
+        and isinstance(relation.get("relatedIssue"), dict)
+        and relation["relatedIssue"].get("id") == dependent_issue_id
+    ]
+    if len(matches) > 1:
+        raise LinearAPIError("Multiple Linear dependency relations match.")
+    if not matches:
+        return None
+    relation_id = matches[0].get("id")
+    if not isinstance(relation_id, str) or not relation_id:
+        raise LinearAPIError("Linear returned an invalid issue relation.")
+    return relation_id
+
+
+def create_block_relation(
+    api_key: str,
+    prerequisite_issue_id: str,
+    dependent_issue_id: str,
+) -> str:
+    data = graphql(
+        api_key,
+        """
+        mutation CreateBlockRelation($input: IssueRelationCreateInput!) {
+          issueRelationCreate(input: $input) {
+            success
+            issueRelation { id }
+          }
+        }
+        """,
+        {
+            "input": {
+                "type": "blocks",
+                "issueId": prerequisite_issue_id,
+                "relatedIssueId": dependent_issue_id,
+            }
+        },
+        mutation=True,
+    )
+    result = data.get("issueRelationCreate")
+    relation = (
+        result.get("issueRelation") if isinstance(result, dict) else None
+    )
+    relation_id = relation.get("id") if isinstance(relation, dict) else None
+    if (
+        not isinstance(result, dict)
+        or not result.get("success")
+        or not isinstance(relation_id, str)
+        or not relation_id
+    ):
+        raise LinearUncertainError(
+            "Linear did not confirm dependency creation."
+        )
+    return relation_id
+
+
 def issue_owner(api_key: str, issue_id: str) -> dict[str, str | None]:
     data = graphql(
         api_key,

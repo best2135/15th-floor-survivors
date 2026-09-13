@@ -55,6 +55,8 @@ def build_mcp(server: str, token: str) -> FastMCP:
             "work. Retrieve coordinator resolutions with get_claim_decisions. "
             "Use handoff_pull_request only after refreshing from main and "
             "running the task's verification checks. "
+            "After a review handoff, use claim_next_task once. If no eligible "
+            "work remains, report that result and stop without polling. "
             "Exclude credentials, source code and full conversations. "
             "Reports do not prove ongoing execution. No background loop."
         ),
@@ -151,6 +153,17 @@ def build_mcp(server: str, token: str) -> FastMCP:
         return await request(
             f"/api/agent/work-sessions/{session_id}/claims",
             {"task_id": task_id, "branch": branch, "worktree": worktree},
+        )
+
+    @mcp.tool()
+    async def claim_next_task() -> dict[str, Any]:
+        """Claim this owner's next eligible task after a review handoff."""
+        await request(
+            "/api/agent/work-sessions", {"id": session_id, "label": "Codex"}
+        )
+        return await request(
+            f"/api/agent/work-sessions/{session_id}/claims/next",
+            {},
         )
 
     @mcp.tool()

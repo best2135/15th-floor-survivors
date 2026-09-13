@@ -5,8 +5,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
-from backend.app.api.deps import CurrentAgent, CurrentMember, Db
+from backend.app.api.deps import Coordinator, CurrentAgent, CurrentMember, Db
 from backend.app.core.security import decrypt_provider_secret
+from backend.app.dependencies import dependency_views, task_eligibility
 from backend.app.integrations.linear import LinearAPIError, issue_owner
 from backend.app.models import (
     AcknowledgmentInput,
@@ -14,12 +15,16 @@ from backend.app.models import (
     ClaimInput,
     ClaimView,
     ContextRevision,
+    EarlyStartAuthorization,
+    EarlyStartInput,
     LinearConnection,
     LinearMemberMapping,
     Member,
+    NextClaimView,
     PlanItem,
     PlanProposal,
     ResumeView,
+    ReviewHandoff,
     TaskClaim,
     TaskDetailView,
     WorkSession,
@@ -55,8 +60,9 @@ def claim_prerequisites(
         raise HTTPException(409, "This task is not in a synchronized batch.")
     if task.linear_issue_id is None or task.linear_identifier is None:
         raise HTTPException(409, "This task is not synchronized to Linear.")
-    if task.dependencies:
-        raise HTTPException(409, "Task dependencies are not yet supported.")
+    eligibility = task_eligibility(db, task)
+    if not eligibility["eligible"]:
+        raise HTTPException(409, eligibility["reason"])
     context = latest_context(db, task.id)
     connection = db.get(LinearConnection, member.workspace_id)
     mapping = db.get(LinearMemberMapping, member.id)
@@ -102,6 +108,84 @@ def return_existing_claim(
         )
     response.status_code = 200
     return claim_view(db, claim)
+
+
+@router.post(
+    "/api/agent/work-sessions/{session_id}/claims/next",
+    response_model=NextClaimView,
+)
+def claim_next_task(
+    session_id: UUID,
+    credential: CurrentAgent,
+    db: Db,
+):
+    session = db.get(WorkSession, session_id)
+    member = db.get(Member, credential.member_id)
+    if (
+        session is None
+        or session.credential_id != credential.id
+        or session.superseded
+        or member is None
+    ):
+        raise HTTPException(404, "Work session not found for this connection.")
+    existing = active_session_claim(db, session_id)
+    if existing is not None:
+        return {
+            "claim": claim_view(db, existing),
+            "reason": "This work session already has an active claim.",
+        }
+    candidates = db.exec(
+        select(PlanItem)
+        .join(PlanProposal, col(PlanItem.proposal_id) == col(PlanProposal.id))
+        .where(
+            PlanProposal.workspace_id == member.workspace_id,
+            PlanProposal.status == "approved",
+            PlanProposal.sync_state == "synced",
+            PlanItem.suggested_owner_member_id == member.id,
+        )
+        .order_by(
+            col(PlanProposal.approved_at),
+            col(PlanItem.position),
+        )
+    ).all()
+    for task in candidates:
+        handoff = db.exec(
+            select(ReviewHandoff)
+            .join(
+                TaskClaim,
+                col(ReviewHandoff.claim_id) == col(TaskClaim.id),
+            )
+            .where(TaskClaim.plan_item_id == task.id)
+        ).first()
+        active = db.exec(
+            select(TaskClaim).where(
+                TaskClaim.plan_item_id == task.id,
+                TaskClaim.status == "active",
+            )
+        ).first()
+        if handoff is not None or active is not None:
+            continue
+        if not task_eligibility(db, task)["eligible"]:
+            continue
+        claim = claim_task(
+            session_id,
+            ClaimInput(
+                task_id=task.id,
+                branch=f"codex/{task.key}",
+                worktree=f".worktrees/{task.key}",
+            ),
+            Response(),
+            credential,
+            db,
+        )
+        return {
+            "claim": claim,
+            "reason": "Claimed the next eligible assigned task.",
+        }
+    return {
+        "claim": None,
+        "reason": "No eligible assigned work remains. Stop this session.",
+    }
 
 
 @router.post(
@@ -306,3 +390,65 @@ def active_claims(member: CurrentMember, db: Db):
 @router.get("/api/tasks/{task_id}", response_model=TaskDetailView)
 def task_detail(task_id: UUID, member: CurrentMember, db: Db):
     return task_detail_view(db, task_id, member.workspace_id)
+
+
+@router.post(
+    "/api/tasks/{task_id}/dependencies/{prerequisite_id}/early-start",
+    response_model=TaskDetailView,
+)
+def authorize_early_start(
+    task_id: UUID,
+    prerequisite_id: UUID,
+    data: EarlyStartInput,
+    coordinator: Coordinator,
+    db: Db,
+):
+    lock_claim(db, coordinator.id, task_id)
+    task = db.get(PlanItem, task_id)
+    prerequisite = db.get(PlanItem, prerequisite_id)
+    proposal = db.get(PlanProposal, task.proposal_id) if task else None
+    if (
+        task is None
+        or prerequisite is None
+        or proposal is None
+        or proposal.workspace_id != coordinator.workspace_id
+        or prerequisite.proposal_id != proposal.id
+    ):
+        raise HTTPException(404, "Task dependency not found.")
+    if (
+        proposal.status != "approved"
+        or proposal.sync_state != "synced"
+        or prerequisite.key not in task.dependencies
+    ):
+        raise HTTPException(409, "This is not a synchronized dependency.")
+    dependency = next(
+        item
+        for item in dependency_views(db, task)
+        if item["task_id"] == prerequisite.id
+    )
+    if dependency["status"] == "merged":
+        raise HTTPException(409, "This prerequisite has already merged.")
+    shared_contracts = set(task.contracts) & set(prerequisite.contracts)
+    if data.contract not in shared_contracts:
+        raise HTTPException(
+            409,
+            "Choose a contract agreed by both dependency tasks.",
+        )
+    authorization = db.get(
+        EarlyStartAuthorization,
+        (task.id, prerequisite.id),
+    )
+    if authorization is None:
+        authorization = EarlyStartAuthorization(
+            plan_item_id=task.id,
+            prerequisite_plan_item_id=prerequisite.id,
+            contract=data.contract,
+            authorized_by_id=coordinator.id,
+        )
+    else:
+        authorization.contract = data.contract
+        authorization.authorized_by_id = coordinator.id
+        authorization.created_at = now()
+    db.add(authorization)
+    db.commit()
+    return task_detail_view(db, task.id, coordinator.workspace_id)

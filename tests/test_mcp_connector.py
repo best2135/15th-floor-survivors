@@ -175,6 +175,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                     tools = await client.list_tools()
                     assert {tool.name for tool in tools.tools} == {
                         "check_connection",
+                        "claim_next_task",
                         "claim_task",
                         "acknowledge_context",
                         "report_task_progress",
@@ -354,6 +355,14 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                     resumed = await client.call_tool("check_connection", {})
                     assert resumed.structuredContent["claim"] is None
                     assert resumed.structuredContent["decisions"] == []
+                    next_task = await client.call_tool("claim_next_task", {})
+                    assert next_task.structuredContent == {
+                        "claim": None,
+                        "reason": (
+                            "No eligible assigned work remains. "
+                            "Stop this session."
+                        ),
+                    }
                     denied_report = await client.call_tool(
                         "report_task_progress",
                         {

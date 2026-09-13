@@ -122,3 +122,33 @@ def test_linear_completion_uses_the_team_completed_state(monkeypatch):
 
     monkeypatch.setattr(linear.httpx, "post", post)
     linear.complete_issue("lin_api_test_key", "linear-issue-1")
+
+
+def test_linear_dependency_marks_prerequisite_as_blocking(monkeypatch):
+    request = {}
+
+    def post(*args, **kwargs):
+        request.update(kwargs["json"]["variables"]["input"])
+        return response(
+            {
+                "data": {
+                    "issueRelationCreate": {
+                        "success": True,
+                        "issueRelation": {"id": "relation-1"},
+                    }
+                }
+            }
+        )
+
+    monkeypatch.setattr(linear.httpx, "post", post)
+    relation_id = linear.create_block_relation(
+        "lin_api_test_key",
+        "linear-prerequisite",
+        "linear-dependent",
+    )
+    assert relation_id == "relation-1"
+    assert request == {
+        "type": "blocks",
+        "issueId": "linear-prerequisite",
+        "relatedIssueId": "linear-dependent",
+    }
