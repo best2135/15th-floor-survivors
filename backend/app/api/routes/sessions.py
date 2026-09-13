@@ -532,6 +532,8 @@ def retry_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
     ).one()
     prompt.status = "approved"
     prompt.environment_id = None
+    prompt.cancellation_requested_at = None
+    prompt.cancellation_delivered_at = None
     prompt.updated_at = now()
     db.add(prompt)
     append_event(
@@ -549,6 +551,108 @@ def retry_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
     db.commit()
     db.refresh(prompt)
     return prompt_view(db, prompt)
+
+
+@router.post(
+    "/api/prompt-requests/{prompt_id}/cancel",
+    response_model=PromptRequestView,
+)
+def cancel_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
+    prompt = db.exec(
+        select(PromptRequest)
+        .where(PromptRequest.id == prompt_id)
+        .with_for_update()
+    ).first()
+    if prompt is None or prompt.target_member_id != member.id:
+        raise HTTPException(404, "Prompt request not found for this owner.")
+    if prompt.status == "cancelled":
+        return prompt_view(db, prompt)
+    if prompt.status not in {
+        "approved",
+        "starting",
+        "running",
+        "needs_input",
+        "cancellation_requested",
+    }:
+        raise HTTPException(409, "This prompt cannot be cancelled.")
+    record = session_record(
+        db, prompt.session_id, member.workspace_id, lock=True
+    )
+    if prompt.status == "approved":
+        prompt.status = "cancelled"
+    else:
+        prompt.status = "cancellation_requested"
+        prompt.cancellation_requested_at = now()
+    prompt.updated_at = now()
+    db.add(prompt)
+    append_event(
+        db,
+        record,
+        event_key=f"prompt-{prompt.id}-cancel",
+        kind="prompt_status",
+        body=f"{member.name} requested cancellation.",
+        author_member_id=member.id,
+        data={
+            "prompt_request_id": str(prompt.id),
+            "status": prompt.status,
+        },
+    )
+    db.commit()
+    db.refresh(prompt)
+    return prompt_view(db, prompt)
+
+
+@router.post(
+    "/api/collaboration-sessions/{session_id}/promote",
+    response_model=CollaborationSessionView,
+)
+def promote_session(
+    session_id: UUID,
+    coordinator: Coordinator,
+    db: Db,
+):
+    record = session_record(
+        db,
+        session_id,
+        coordinator.workspace_id,
+        lock=True,
+    )
+    if record.workflow == "structured":
+        return session_view(db, record)
+    unsettled = db.exec(
+        select(PromptRequest.id).where(
+            PromptRequest.session_id == record.id,
+            col(PromptRequest.status).in_(
+                [
+                    "waiting_for_owner",
+                    "approved",
+                    "starting",
+                    "running",
+                    "needs_input",
+                    "cancellation_requested",
+                ]
+            ),
+        )
+    ).first()
+    if unsettled is not None:
+        raise HTTPException(
+            409, "Settle active prompt requests before promotion."
+        )
+    record.workflow = "structured"
+    db.add(record)
+    append_event(
+        db,
+        record,
+        event_key=f"session-{record.id}-promoted",
+        kind="system",
+        body=(
+            f"{coordinator.name} promoted this session to Structured delivery."
+        ),
+        author_member_id=coordinator.id,
+    )
+    db.commit()
+    db.refresh(record)
+    return session_view(db, record)
 
 
 @router.post(

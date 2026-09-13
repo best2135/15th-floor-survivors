@@ -52,6 +52,12 @@ PROMPT_TRANSITIONS = {
         "interrupted",
     },
     "needs_input": {"running", "cancelled", "interrupted"},
+    "cancellation_requested": {
+        "cancelled",
+        "completed",
+        "failed",
+        "interrupted",
+    },
 }
 
 
@@ -154,7 +160,12 @@ def claim_next_prompt(environment_id: UUID) -> dict | None:
             select(PromptRequest.id).where(
                 PromptRequest.target_member_id == environment.member_id,
                 col(PromptRequest.status).in_(
-                    ["starting", "running", "needs_input"]
+                    [
+                        "starting",
+                        "running",
+                        "needs_input",
+                        "cancellation_requested",
+                    ]
                 ),
             )
         ).first()
@@ -390,6 +401,37 @@ def next_permission_decision(environment_id: UUID) -> dict | None:
         }
 
 
+def next_cancellation(environment_id: UUID) -> dict | None:
+    with Session(engine) as db:
+        prompt = db.exec(
+            select(PromptRequest)
+            .where(
+                PromptRequest.environment_id == environment_id,
+                PromptRequest.status == "cancellation_requested",
+                col(PromptRequest.cancellation_delivered_at).is_(None),
+            )
+            .order_by(col(PromptRequest.cancellation_requested_at))
+            .with_for_update(skip_locked=True)
+        ).first()
+        if prompt is None:
+            return None
+        attempt = db.exec(
+            select(PromptAttempt)
+            .where(PromptAttempt.prompt_request_id == prompt.id)
+            .order_by(col(PromptAttempt.number).desc())
+        ).first()
+        if attempt is None:
+            return None
+        prompt.cancellation_delivered_at = now()
+        db.add(prompt)
+        db.commit()
+        return {
+            "type": "cancel_prompt",
+            "prompt_request_id": str(prompt.id),
+            "attempt_id": str(attempt.id),
+        }
+
+
 def interrupt_environment(environment_id: UUID) -> None:
     with Session(engine) as db:
         environment = db.get(LocalEnvironment, environment_id)
@@ -399,7 +441,12 @@ def interrupt_environment(environment_id: UUID) -> None:
             select(PromptRequest).where(
                 PromptRequest.environment_id == environment.id,
                 col(PromptRequest.status).in_(
-                    ["starting", "running", "needs_input"]
+                    [
+                        "starting",
+                        "running",
+                        "needs_input",
+                        "cancellation_requested",
+                    ]
                 ),
             )
         ).all()
@@ -418,11 +465,12 @@ def interrupt_environment(environment_id: UUID) -> None:
                 environment.workspace_id,
                 lock=True,
             )
-            prompt.status = "interrupted"
+            cancelled = prompt.status == "cancellation_requested"
+            prompt.status = "cancelled" if cancelled else "interrupted"
             prompt.updated_at = now()
             db.add(prompt)
             if attempt is not None:
-                attempt.status = "interrupted"
+                attempt.status = "cancelled" if cancelled else "interrupted"
                 attempt.completed_at = now()
                 db.add(attempt)
                 permissions = db.exec(
@@ -445,7 +493,7 @@ def interrupt_environment(environment_id: UUID) -> None:
                 author_member_id=environment.member_id,
                 data={
                     "prompt_request_id": str(prompt.id),
-                    "status": "interrupted",
+                    "status": prompt.status,
                 },
             )
         db.commit()
@@ -603,6 +651,12 @@ async def connect_environment(websocket: WebSocket):
     await websocket.accept()
     try:
         while True:
+            cancellation = await asyncio.to_thread(
+                next_cancellation,
+                environment_id,
+            )
+            if cancellation is not None:
+                await websocket.send_json(cancellation)
             decision = await asyncio.to_thread(
                 next_permission_decision,
                 environment_id,

@@ -61,6 +61,7 @@ export type PromptRequest = {
     | "starting"
     | "running"
     | "needs_input"
+    | "cancellation_requested"
     | "completed"
     | "failed"
     | "cancelled"

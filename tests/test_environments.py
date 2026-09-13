@@ -353,6 +353,9 @@ def test_codex_prompt_uses_the_requested_sandbox_and_streams_safe_output(
         def next_message(self):
             return self.messages.pop(0)
 
+        def poll_message(self, _timeout):
+            return self.messages.pop(0)
+
         def send(self, payload):
             sent.append(payload)
 
@@ -457,24 +460,95 @@ def test_interrupted_prompt_retries_as_a_new_attempt():
     ) as socket:
         second = socket.receive_json()
         assert second["attempt_id"] != first["attempt_id"]
-        for status in ("running", "completed"):
-            socket.send_json(
-                {
-                    "type": "prompt_event",
-                    "data": {
-                        "event_key": f"retry-{status}",
-                        "prompt_request_id": prompt["id"],
-                        "attempt_id": second["attempt_id"],
-                        "status": status,
-                        "body": f"Retry {status}.",
-                    },
-                }
-            )
-            assert socket.receive_json() == {"type": "ack"}
+        socket.send_json(
+            {
+                "type": "prompt_event",
+                "data": {
+                    "event_key": "retry-running",
+                    "prompt_request_id": prompt["id"],
+                    "attempt_id": second["attempt_id"],
+                    "status": "running",
+                    "body": "Retry running.",
+                },
+            }
+        )
+        assert socket.receive_json() == {"type": "ack"}
+        cancelled = coordinator.post(
+            f"/api/prompt-requests/{prompt['id']}/cancel"
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancellation_requested"
+        socket.send_json(
+            {"type": "heartbeat", "data": {"usage_sharing": False}}
+        )
+        assert socket.receive_json() == {"type": "ack"}
+        assert socket.receive_json() == {
+            "type": "cancel_prompt",
+            "prompt_request_id": prompt["id"],
+            "attempt_id": second["attempt_id"],
+        }
+        socket.send_json(
+            {
+                "type": "prompt_event",
+                "data": {
+                    "event_key": "retry-cancelled",
+                    "prompt_request_id": prompt["id"],
+                    "attempt_id": second["attempt_id"],
+                    "status": "cancelled",
+                    "body": "The owner cancelled the retry.",
+                },
+            }
+        )
+        assert socket.receive_json() == {"type": "ack"}
     completed = coordinator.get(
         f"/api/collaboration-sessions/{session_id}"
     ).json()["prompt_requests"][0]
     assert [attempt["status"] for attempt in completed["attempts"]] == [
         "interrupted",
-        "completed",
+        "cancelled",
+    ]
+
+
+def test_codex_prompt_interrupts_the_active_turn(monkeypatch):
+    from backend import environment as environment_client
+
+    calls = []
+
+    class FakeAppServer:
+        def __init__(self, timeout):
+            assert timeout == 60
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def response(self, request_id, method, params=None):
+            calls.append((request_id, method, params))
+            if method == "thread/start":
+                return {"thread": {"id": "thread-1"}}
+            if method == "turn/start":
+                return {"turn": {"id": "turn-1"}}
+            return {}
+
+        def poll_message(self, _timeout):
+            return None
+
+    monkeypatch.setattr(environment_client, "CodexAppServer", FakeAppServer)
+    events = []
+    codex_prompt(
+        "Inspect the repository.",
+        "/project",
+        "read_only",
+        lambda status, body: events.append((status, body)),
+        control=lambda: "cancel",
+    )
+    assert calls[-1] == (
+        4,
+        "turn/interrupt",
+        {"threadId": "thread-1", "turnId": "turn-1"},
+    )
+    assert events == [
+        ("cancelled", "The environment owner cancelled this run.")
     ]

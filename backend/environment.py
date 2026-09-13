@@ -75,10 +75,16 @@ class CodexAppServer:
         self.stdin.flush()
 
     def next_message(self) -> dict[str, Any]:
+        message = self.poll_message(self.timeout)
+        if message is None:
+            raise RuntimeError("Codex App Server did not answer.")
+        return message
+
+    def poll_message(self, timeout: float) -> dict[str, Any] | None:
         try:
-            return self.messages.get(timeout=self.timeout)
+            return self.messages.get(timeout=timeout)
         except queue.Empty:
-            raise RuntimeError("Codex App Server did not answer.") from None
+            return None
 
     def response(
         self,
@@ -175,6 +181,7 @@ def codex_prompt(
     permission_mode: str,
     publish,
     request_permission=None,
+    control=None,
 ) -> None:
     sandbox = (
         "read-only" if permission_mode == "read_only" else "workspace-write"
@@ -196,7 +203,7 @@ def codex_prompt(
         thread_id = thread.get("id") if isinstance(thread, dict) else None
         if not isinstance(thread_id, str):
             raise RuntimeError("Codex did not create a provider thread.")
-        app_server.response(
+        turn_started = app_server.response(
             3,
             "turn/start",
             {
@@ -204,9 +211,25 @@ def codex_prompt(
                 "input": [{"type": "text", "text": prompt}],
             },
         )
+        turn = turn_started.get("turn")
+        turn_id = turn.get("id") if isinstance(turn, dict) else None
+        if not isinstance(turn_id, str):
+            raise RuntimeError("Codex did not start a turn.")
         pending = ""
         while True:
-            message = app_server.next_message()
+            if control is not None and control() == "cancel":
+                app_server.response(
+                    4,
+                    "turn/interrupt",
+                    {"threadId": thread_id, "turnId": turn_id},
+                )
+                publish(
+                    "cancelled", "The environment owner cancelled this run."
+                )
+                return
+            message = app_server.poll_message(1)
+            if message is None:
+                continue
             method = message.get("method")
             params = message.get("params")
             request_id = message.get("id")
@@ -256,6 +279,11 @@ def codex_prompt(
                 publish("running", safe_shared_text(pending))
             if status == "completed":
                 publish("completed", "Codex completed the approved prompt.")
+                return
+            if status in {"cancelled", "interrupted"}:
+                publish(
+                    "cancelled", "The environment owner cancelled this run."
+                )
                 return
             error = turn.get("error") if isinstance(turn, dict) else None
             detail = error.get("message") if isinstance(error, dict) else None
@@ -465,6 +493,28 @@ def serve(server: str, share_usage: bool) -> None:
                         and payload.get("decision") in {"accept", "decline"}
                     ):
                         return payload["decision"]
+                    if (
+                        payload.get("type") == "cancel_prompt"
+                        and payload.get("prompt_request_id") == prompt_id
+                        and payload.get("attempt_id") == attempt_id
+                    ):
+                        return "cancel"
+
+            def control() -> str | None:
+                try:
+                    reply = socket.recv(timeout=0)
+                except TimeoutError:
+                    return None
+                if not isinstance(reply, str):
+                    return None
+                payload = json.loads(reply)
+                if (
+                    payload.get("type") == "cancel_prompt"
+                    and payload.get("prompt_request_id") == prompt_id
+                    and payload.get("attempt_id") == attempt_id
+                ):
+                    return "cancel"
+                return None
 
             publish("running", "Codex started the approved prompt.")
             try:
@@ -474,6 +524,7 @@ def serve(server: str, share_usage: bool) -> None:
                     permission,
                     publish,
                     request_permission,
+                    control,
                 )
             except (OSError, RuntimeError) as error:
                 publish("failed", safe_shared_text(str(error)))

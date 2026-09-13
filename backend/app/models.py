@@ -159,8 +159,8 @@ class PromptRequest(SQLModel, table=True):
         CheckConstraint(
             "status IN "
             "('waiting_for_owner', 'approved', 'declined', 'starting', "
-            "'running', 'needs_input', 'completed', 'failed', 'cancelled', "
-            "'interrupted')"
+            "'running', 'needs_input', 'cancellation_requested', 'completed', "
+            "'failed', 'cancelled', 'interrupted')"
         ),
         UniqueConstraint("session_id", "request_key"),
     )
@@ -190,6 +190,14 @@ class PromptRequest(SQLModel, table=True):
     updated_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    cancellation_requested_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    cancellation_delivered_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
     )
 
 
@@ -1016,6 +1024,7 @@ class PromptRequestView(SQLModel):
         "starting",
         "running",
         "needs_input",
+        "cancellation_requested",
         "completed",
         "failed",
         "cancelled",

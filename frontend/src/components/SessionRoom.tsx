@@ -171,6 +171,37 @@ export function SessionRoom({
     }
   }
 
+  async function cancelPrompt(promptId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/prompt-requests/${promptId}/cancel`, "POST", {});
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function promoteSession() {
+    setBusy(true);
+    setError("");
+    try {
+      setDetail(
+        await api<CollaborationSession>(
+          `/collaboration-sessions/${sessionId}/promote`,
+          "POST",
+          {},
+        ),
+      );
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function decidePermission(
     requestId: string,
     decision: "approved" | "declined",
@@ -272,11 +303,20 @@ export function SessionRoom({
             </div>
             <h1>{detail.session.title}</h1>
           </div>
-          {detail.session.workflow === "structured" && (
+          {detail.session.workflow === "prompt" && coordinator ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={promoteSession}
+            >
+              Promote to structured <ChevronRight size={14} />
+            </Button>
+          ) : detail.session.workflow === "structured" ? (
             <Button variant="secondary" size="sm" onClick={onOpenDelivery}>
               Open delivery workspace <ChevronRight size={14} />
             </Button>
-          )}
+          ) : null}
         </header>
         <div className="session-timeline" aria-live="polite">
           {detail.events.map((event) => (
@@ -297,6 +337,7 @@ export function SessionRoom({
               busy={busy}
               onDecision={decidePrompt}
               onRetry={retryPrompt}
+              onCancel={cancelPrompt}
               onPermission={decidePermission}
             />
           ))}
@@ -569,6 +610,7 @@ function TimelineEvent({
   busy,
   onDecision,
   onRetry,
+  onCancel,
   onPermission,
 }: {
   event: SessionEvent;
@@ -578,6 +620,7 @@ function TimelineEvent({
   busy: boolean;
   onDecision: (promptId: string, decision: "approve" | "decline") => void;
   onRetry: (promptId: string) => void;
+  onCancel: (promptId: string) => void;
   onPermission: (requestId: string, decision: "approved" | "declined") => void;
 }) {
   if (event.kind === "system" || event.kind === "prompt_status") {
@@ -688,6 +731,27 @@ function TimelineEvent({
                 onClick={() => onRetry(prompt.id)}
               >
                 Retry prompt
+              </Button>
+            </div>
+          )}
+        {prompt.target.id === currentMemberId &&
+          [
+            "approved",
+            "starting",
+            "running",
+            "needs_input",
+            "cancellation_requested",
+          ].includes(prompt.status) && (
+            <div className="prompt-actions">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy || prompt.status === "cancellation_requested"}
+                onClick={() => onCancel(prompt.id)}
+              >
+                {prompt.status === "cancellation_requested"
+                  ? "Cancelling…"
+                  : "Cancel run"}
               </Button>
             </div>
           )}

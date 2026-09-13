@@ -217,3 +217,62 @@ def test_structured_session_rejects_agent_prompts():
         },
     )
     assert response.status_code == 409
+
+
+def test_prompt_session_promotes_only_after_requests_settle():
+    workspace = setup_coordinator()
+    coordinator = workspace.coordinator
+    member = coordinator.get("/api/workspace").json()["current_member"]
+    room = coordinator.post(
+        "/api/collaboration-sessions",
+        json={
+            "session_key": "promotion-room-v1",
+            "title": "Promote this work",
+            "workflow": "prompt",
+            "permission_mode": "workspace_write",
+            "participant_ids": [member["id"]],
+        },
+    ).json()
+    session_id = room["session"]["id"]
+    prompt = coordinator.post(
+        f"/api/collaboration-sessions/{session_id}/prompt-requests",
+        json={
+            "request_key": "promotion-prompt-v1",
+            "target_member_id": member["id"],
+            "prompt": "Plan a change that now spans several owners.",
+            "permission_mode": "workspace_write",
+        },
+    ).json()
+    coordinator.post(f"/api/prompt-requests/{prompt['id']}/approve")
+    assert (
+        coordinator.post(
+            f"/api/collaboration-sessions/{session_id}/promote"
+        ).status_code
+        == 409
+    )
+    cancelled = coordinator.post(f"/api/prompt-requests/{prompt['id']}/cancel")
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    promoted = coordinator.post(
+        f"/api/collaboration-sessions/{session_id}/promote"
+    )
+    assert promoted.status_code == 200
+    assert promoted.json()["session"]["workflow"] == "structured"
+    assert (
+        coordinator.post(
+            f"/api/collaboration-sessions/{session_id}/promote"
+        ).status_code
+        == 200
+    )
+    assert (
+        coordinator.post(
+            f"/api/collaboration-sessions/{session_id}/prompt-requests",
+            json={
+                "request_key": "post-promotion-prompt",
+                "target_member_id": member["id"],
+                "prompt": "Bypass structured delivery.",
+                "permission_mode": "workspace_write",
+            },
+        ).status_code
+        == 409
+    )
