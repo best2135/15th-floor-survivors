@@ -330,6 +330,11 @@ class ContextRevision(SQLModel, table=True):
     )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     plan_item_id: UUID = Field(foreign_key="planitem.id", index=True)
+    reassessment_id: UUID | None = Field(
+        default=None,
+        foreign_key="reassessment.id",
+        index=True,
+    )
     revision: int = 1
     source_plan_revision: int
     approved_spec: dict[str, str] = Field(
@@ -360,6 +365,51 @@ class ContextRevision(SQLModel, table=True):
     created_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class Reassessment(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint("source IN ('linear', 'decision')"),
+        CheckConstraint("status IN ('pending', 'approved')"),
+        UniqueConstraint("plan_item_id", "source_key"),
+        Index(
+            "uq_reassessment_pending_task",
+            "plan_item_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    plan_item_id: UUID = Field(foreign_key="planitem.id", index=True)
+    source_key: str
+    source: str
+    status: str = "pending"
+    summary: str
+    before_state: dict[str, object] = Field(
+        sa_column=Column(JSONB, nullable=False)
+    )
+    after_state: dict[str, object] = Field(
+        sa_column=Column(JSONB, nullable=False)
+    )
+    changed_fields: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    affected_task_ids: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    previous_owner_member_id: UUID = Field(foreign_key="member.id")
+    proposed_owner_member_id: UUID = Field(foreign_key="member.id")
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    approved_by_id: UUID | None = Field(default=None, foreign_key="member.id")
+    approved_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
     )
 
 
@@ -953,6 +1003,19 @@ class DecisionResolutionInput(SQLModel):
     resolution: Detail
 
 
+class ReassessmentApprovalInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    unfinished_work: Detail | None = None
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if self.unfinished_work and CREDENTIAL_PATTERN.search(
+            self.unfinished_work
+        ):
+            raise ValueError("Unfinished work must not include credentials.")
+        return self
+
+
 class OverlapView(SQLModel):
     task_id: UUID
     key: str
@@ -1074,6 +1137,25 @@ class ReviewHandoffView(SQLModel):
     merged_at: datetime | None
 
 
+class ContextDiffItem(SQLModel):
+    field: str
+    before: str
+    after: str
+
+
+class ReassessmentView(SQLModel):
+    id: UUID
+    source: Literal["linear", "decision"]
+    status: Literal["pending", "approved"]
+    summary: str
+    changed_fields: list[str]
+    affected_tasks: list[DecisionTaskView]
+    previous_owner: PublicMember
+    proposed_owner: PublicMember
+    created_at: datetime
+    approved_at: datetime | None
+
+
 class DependencyView(SQLModel):
     task_id: UUID
     key: str
@@ -1102,3 +1184,5 @@ class TaskDetailView(SQLModel):
     handoff: ReviewHandoffView | None
     dependencies: list[DependencyView]
     eligibility: TaskEligibilityView
+    reassessment: ReassessmentView | None
+    context_diff: list[ContextDiffItem]

@@ -151,7 +151,11 @@ def test_reports_overlap_decisions_and_authorization(monkeypatch):
     )
     for claim in (drew_claim, alice_claim):
         detail = human.get(f"/api/tasks/{claim['task']['id']}").json()
-        assert detail["context"]["valid"] is False
+        assert detail["context"]["valid"] is True
+        assert detail["context"]["revision"] == 2
+        assert detail["claim"]["acknowledged_context_revision"] is None
+        assert detail["reassessment"]["status"] == "approved"
+        assert detail["reassessment"]["source"] == "decision"
         assert detail["decisions"][0]["status"] == "resolved"
     assert (
         agents["Drew"]

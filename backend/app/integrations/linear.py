@@ -312,6 +312,64 @@ def issue_owner(api_key: str, issue_id: str) -> dict[str, str | None]:
     return {"team_id": team["id"], "assignee_id": assignee_id}
 
 
+def issue_state(api_key: str, issue_id: str) -> dict[str, Any]:
+    data = graphql(
+        api_key,
+        """
+        query IssueState($issueId: String!) {
+          issue(id: $issueId) {
+            id
+            title
+            description
+            assignee { id }
+            inverseRelations(first: 250) {
+              nodes { id type issue { id } }
+            }
+          }
+        }
+        """,
+        {"issueId": issue_id},
+    )
+    issue = data.get("issue")
+    if not isinstance(issue, dict):
+        raise LinearAPIError("Linear returned invalid issue state.")
+    title = issue.get("title")
+    description = issue.get("description")
+    assignee = issue.get("assignee")
+    relations = issue.get("inverseRelations")
+    nodes = relations.get("nodes") if isinstance(relations, dict) else None
+    if (
+        not isinstance(title, str)
+        or not title.strip()
+        or description is not None
+        and not isinstance(description, str)
+        or not isinstance(nodes, list)
+    ):
+        raise LinearAPIError("Linear returned invalid issue state.")
+    assignee_id = assignee.get("id") if isinstance(assignee, dict) else None
+    if assignee_id is not None and not isinstance(assignee_id, str):
+        raise LinearAPIError("Linear returned invalid issue state.")
+    dependencies = []
+    relation_ids = {}
+    for relation in nodes:
+        if not isinstance(relation, dict):
+            raise LinearAPIError("Linear returned invalid issue state.")
+        source = relation.get("issue")
+        source_id = source.get("id") if isinstance(source, dict) else None
+        relation_id = relation.get("id")
+        if relation.get("type") == "blocks" and isinstance(source_id, str):
+            dependencies.append(source_id)
+            if isinstance(relation_id, str):
+                relation_ids[source_id] = relation_id
+    return {
+        "title": title.strip(),
+        "description": description or "",
+        "assignee_id": assignee_id,
+        "dependency_issue_ids": dependencies,
+        "relation_ids": relation_ids,
+    }
+
+
 def assign_issue(api_key: str, issue_id: str, assignee_id: str) -> None:
     result = graphql(
         api_key,
