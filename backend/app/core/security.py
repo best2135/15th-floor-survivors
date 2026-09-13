@@ -37,7 +37,7 @@ def decrypt_provider_secret(ciphertext: str) -> str:
         return provider_cipher().decrypt(ciphertext.encode()).decode()
     except InvalidToken:
         raise HTTPException(
-            503, "Reconnect Linear before publishing this plan."
+            503, "Reconnect the provider integration and retry."
         ) from None
 
 

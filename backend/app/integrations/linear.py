@@ -245,3 +245,42 @@ def assign_issue(api_key: str, issue_id: str, assignee_id: str) -> None:
     ).get("issueUpdate")
     if not isinstance(result, dict) or not result.get("success"):
         raise LinearUncertainError("Linear did not confirm reassignment.")
+
+
+def complete_issue(api_key: str, issue_id: str) -> None:
+    data = graphql(
+        api_key,
+        """
+        query CompletedState($issueId: String!) {
+          issue(id: $issueId) {
+            team {
+              states(first: 1, filter: { type: { eq: "completed" } }) {
+                nodes { id }
+              }
+            }
+          }
+        }
+        """,
+        {"issueId": issue_id},
+    )
+    issue = data.get("issue")
+    team = issue.get("team") if isinstance(issue, dict) else None
+    states = team.get("states") if isinstance(team, dict) else None
+    nodes = states.get("nodes") if isinstance(states, dict) else None
+    if not isinstance(nodes, list) or len(nodes) != 1:
+        raise LinearAPIError("Linear returned invalid completed state data.")
+    state = required_strings(nodes[0], ("id",), LinearAPIError)
+    result = graphql(
+        api_key,
+        """
+        mutation CompleteIssue($issueId: String!, $stateId: String!) {
+          issueUpdate(id: $issueId, input: { stateId: $stateId }) {
+            success
+          }
+        }
+        """,
+        {"issueId": issue_id, "stateId": state["id"]},
+        mutation=True,
+    ).get("issueUpdate")
+    if not isinstance(result, dict) or not result.get("success"):
+        raise LinearUncertainError("Linear did not confirm issue completion.")

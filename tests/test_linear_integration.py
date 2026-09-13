@@ -100,3 +100,25 @@ def test_linear_assignment_requires_confirmed_mutation(monkeypatch):
         ),
     )
     linear.assign_issue("lin_api_test_key", "linear-issue-1", "linear-alice")
+
+
+def test_linear_completion_uses_the_team_completed_state(monkeypatch):
+    def post(*args, **kwargs):
+        query = kwargs["json"]["query"]
+        payload = (
+            {
+                "data": {
+                    "issue": {
+                        "team": {
+                            "states": {"nodes": [{"id": "completed-state"}]}
+                        }
+                    }
+                }
+            }
+            if "CompletedState" in query
+            else {"data": {"issueUpdate": {"success": True}}}
+        )
+        return response(payload)
+
+    monkeypatch.setattr(linear.httpx, "post", post)
+    linear.complete_issue("lin_api_test_key", "linear-issue-1")

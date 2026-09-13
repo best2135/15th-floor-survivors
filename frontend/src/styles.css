@@ -1061,6 +1061,14 @@ h1 {
   border-radius: 8px;
   background: var(--background);
 }
+.review-handoff {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
 .reassignment-status > div,
 .reassignment-form > div {
   display: flex;
@@ -1070,6 +1078,28 @@ h1 {
 }
 .reassignment-status h3,
 .reassignment-form h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.review-heading,
+.review-heading > div,
+.review-heading a,
+.review-badges,
+.review-branch,
+.review-check {
+  display: flex;
+  align-items: center;
+}
+.review-heading {
+  justify-content: space-between;
+  gap: 12px;
+}
+.review-heading > div {
+  gap: 10px;
+}
+.review-heading h3,
+.review-columns h4 {
   margin: 0;
   font-size: 13px;
   font-weight: 550;
@@ -1094,6 +1124,58 @@ h1 {
 .reassignment-form > div {
   justify-content: flex-end;
 }
+.review-heading a {
+  gap: 5px;
+  color: var(--blue-text);
+  font-size: 13px;
+}
+.review-badges {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.review-branch {
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.review-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.review-columns > div {
+  min-width: 0;
+}
+.review-columns h4 {
+  margin-bottom: 8px;
+}
+.review-columns p,
+.review-columns li {
+  font-size: 13px;
+}
+.review-columns ul,
+.review-warning ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.review-check {
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.review-warning {
+  padding: 11px 12px;
+  border: 1px solid var(--amber-border);
+  border-radius: 6px;
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  font-size: 13px;
+}
+.review-warning strong {
+  font-weight: 550;
+}
 @media (max-width: 720px) {
   .context-grid {
     grid-template-columns: 1fr;
@@ -1101,6 +1183,9 @@ h1 {
   .task-detail-meta > a {
     width: 100%;
     margin-left: 0;
+  }
+  .review-columns {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -1176,6 +1261,15 @@ h1 {
   border-radius: 8px;
   background: var(--panel);
   box-shadow: none;
+}
+.github-setup-card {
+  margin-top: 16px;
+}
+.github-connected {
+  margin-top: 10px;
+}
+.github-connected a {
+  color: var(--blue-text);
 }
 .linear-setup-card [data-slot="card-title"] {
   font-size: 17px;

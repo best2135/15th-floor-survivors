@@ -87,6 +87,23 @@ This private MVP uses one coordinator-owned personal API key. OAuth is required
 before distributing the app to unrelated workspaces. Real Linear verification
 still requires a coordinator-provided key and selected team.
 
+## GitHub review handoff
+
+In Plan review, the coordinator connects the project as `owner/repository` with
+a fine-grained token restricted to that repository and maps every joined member
+to a collaborator. The token needs metadata, pull request, Actions, and commit
+status read access. Branch-protection read access is used when the repository
+plan exposes it; unavailable policy data is recorded as unknown and prevents a
+merge from being labeled compliant. The token is encrypted with the same
+provider secret and never returned to the browser or MCP tools.
+
+An owner uses `handoff_pull_request` after refreshing from main and recording
+verification results. GitHub Actions jobs and commit statuses provide check
+evidence; third-party Checks API results require a GitHub App. GitHub remains
+authoritative for checks, peer approval,
+and merge state. The app never merges automatically; it records policy violations
+factually and retries Linear completion when provider confirmation is uncertain.
+
 ## Project layout
 
 The backend follows the useful boundaries of the FastAPI full-stack template:
@@ -96,6 +113,9 @@ backend/
   app/
     main.py              # App assembly and middleware
     models.py            # SQLModel tables and public schemas
+    task_details.py      # Task context and detail read projection
+    review_handoffs.py   # Review, merge, and completion transitions
+    plan_sync.py         # Durable Linear plan synchronization
     api/
       main.py            # Router assembly
       deps.py            # Database and authentication dependencies
@@ -105,20 +125,35 @@ backend/
         invitations.py
         agents.py
         plans.py
+        reports.py
+        reviews.py
+        github.py
     integrations/
-      linear.py         # Linear GraphQL boundary
+      linear.py          # Linear GraphQL boundary
+      github.py          # GitHub REST boundary
     core/
       config.py
       db.py
       security.py
   connector.py           # Local FastMCP 3 connector
 frontend/
+  src/App.tsx            # Session and navigation seam
+  src/components/
+    WorkspaceAccess.tsx  # Setup, sign-in, and invitation access
+    TeamOverview.tsx     # Members, activity, and invitations
   src/components/ui/     # Installed shadcn component source
+  src/lib/contracts.ts   # Shared coordination response types
 migrations/
 tests/
+  scenarios.py           # Reusable public workflow setup
 ```
 
-Python dependencies remain in the root uv project. Routes query SQLModel directly; there is no generic repository or service framework. This borrows structure from the [FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template), not its unrelated integrations or deployment stack.
+Python dependencies remain in the root uv project. Routes are HTTP adapters;
+focused coordination modules own task-detail reads and durable state
+transitions. There is no generic repository or service framework. This borrows
+structure from the
+[FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template),
+not its unrelated integrations or deployment stack.
 
 ### shadcn/ui
 

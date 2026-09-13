@@ -1,4 +1,11 @@
-import { ExternalLink, FolderGit2, GitBranch, Loader2 } from "lucide-react";
+import {
+  ExternalLink,
+  FolderGit2,
+  GitBranch,
+  GitPullRequest,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -27,101 +34,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import type { Decision } from "@/components/DecisionQueue";
+import type { Member, TaskDetail } from "@/lib/contracts";
 import { api } from "@/lib/api";
-
-export type ClaimSummary = {
-  id: string;
-  status: "active" | "released" | "invalidated";
-  member_id: string;
-  work_session_id: string;
-  branch: string;
-  worktree: string;
-  claimed_at: string;
-  acknowledged_context_revision: number | null;
-  activity: {
-    id: string;
-    member_id: string;
-    label: string;
-    summary: string;
-    last_reported_at: string;
-    freshness: "recent" | "unknown";
-  };
-  task: {
-    id: string;
-    key: string;
-    title: string;
-    owner_member_id: string;
-    linear_identifier: string;
-  };
-  context: ContextPackage;
-};
-
-type ContextPackage = {
-  id: string;
-  revision: number;
-  approved_spec: { title: string; task_description: string };
-  acceptance_criteria: string[];
-  context: string;
-  contracts: string[];
-  dependencies: string[];
-  upstream_evidence: string[];
-  blockers: string[];
-  valid: boolean;
-  repository_instructions: string[];
-};
-
-type TaskReport = {
-  id: string;
-  kind: "progress" | "blocker";
-  blocker_kind: "implementation" | "scope" | "contract" | null;
-  summary: string;
-  changed_files: string[];
-  contracts: string[];
-  evidence: string[];
-  created_at: string;
-  author: { id: string; name: string };
-  freshness: "recent" | "unknown";
-  overlaps: {
-    task_id: string;
-    key: string;
-    title: string;
-    reasons: string[];
-  }[];
-};
-
-type TaskDetail = {
-  task: {
-    id: string;
-    key: string;
-    title: string;
-    description: string;
-    acceptance_criteria: string[];
-    linear_identifier: string | null;
-    linear_url: string | null;
-  };
-  owner: { id: string; name: string; email: string; role: string };
-  context: ContextPackage;
-  claim: ClaimSummary | null;
-  reports: TaskReport[];
-  decisions: Decision[];
-  reassignment: Reassignment | null;
-};
-
-type Member = { id: string; name: string };
-type Reassignment = {
-  id: string;
-  task_id: string;
-  request_key: string;
-  previous_owner: Member;
-  new_owner: Member;
-  unfinished_work: string;
-  state: "pending" | "synced" | "failed" | "uncertain";
-  attempts: number;
-  last_error: string | null;
-  created_at: string;
-  completed_at: string | null;
-};
 
 function DetailList({ title, items }: { title: string; items: string[] }) {
   return (
@@ -160,6 +74,7 @@ export function TaskDetails({
   const [unfinishedWork, setUnfinishedWork] = useState("");
   const [requestKey, setRequestKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     if (!taskId) {
@@ -209,6 +124,20 @@ export function TaskDetails({
       setError((reason as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function refreshHandoff() {
+    if (!detail?.handoff || !taskId) return;
+    setRefreshing(true);
+    setError("");
+    try {
+      await api(`/review-handoffs/${detail.handoff.id}/refresh`, "POST");
+      setDetail(await api<TaskDetail>(`/tasks/${taskId}`));
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -407,6 +336,125 @@ export function TaskDetails({
                     {busy && <Loader2 className="spin" />} Confirm reassignment
                   </Button>
                 </div>
+              </section>
+            )}
+            {detail.handoff && (
+              <section
+                className="review-handoff"
+                aria-labelledby="review-heading"
+              >
+                <div className="review-heading">
+                  <div>
+                    <h3 id="review-heading">Review handoff</h3>
+                    <a
+                      href={detail.handoff.pull_request_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <GitPullRequest size={14} /> PR #
+                      {detail.handoff.pull_number}
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Refresh review evidence"
+                    disabled={refreshing}
+                    onClick={refreshHandoff}
+                  >
+                    <RefreshCw size={14} className={refreshing ? "spin" : ""} />
+                  </Button>
+                </div>
+                <div className="review-badges">
+                  <Badge
+                    variant="outline"
+                    className="status-pill status-recent"
+                  >
+                    {detail.handoff.status === "merged"
+                      ? "Merged"
+                      : "Awaiting review"}
+                  </Badge>
+                  <Badge
+                    variant="outline"
+                    className={`status-pill ${
+                      detail.handoff.policy_status === "compliant"
+                        ? "status-joined"
+                        : detail.handoff.policy_status === "violation"
+                          ? "status-unknown"
+                          : "status-idle"
+                    }`}
+                  >
+                    Policy {detail.handoff.policy_status}
+                  </Badge>
+                  <Badge
+                    variant="outline"
+                    className={`status-pill ${
+                      detail.handoff.linear_sync_state === "synced"
+                        ? "status-joined"
+                        : "status-idle"
+                    }`}
+                  >
+                    Linear {detail.handoff.linear_sync_state.replace("_", " ")}
+                  </Badge>
+                </div>
+                <p className="review-branch">
+                  <GitBranch size={14} /> {detail.handoff.head_branch} →{" "}
+                  {detail.handoff.base_branch}
+                </p>
+                <div className="review-columns">
+                  <div>
+                    <h4>Checks</h4>
+                    {detail.handoff.checks.length ? (
+                      detail.handoff.checks.map((check) => (
+                        <div key={check.name} className="review-check">
+                          <span>{check.name}</span>
+                          <Badge
+                            variant="outline"
+                            className={`status-pill ${
+                              check.conclusion === "success"
+                                ? "status-joined"
+                                : "status-unknown"
+                            }`}
+                          >
+                            {check.conclusion || check.status}
+                          </Badge>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="muted">No check results yet.</p>
+                    )}
+                  </div>
+                  <div>
+                    <h4>Peer review</h4>
+                    {detail.handoff.peer_review ? (
+                      <p>Approved by @{detail.handoff.peer_review.login}</p>
+                    ) : (
+                      <p className="muted">Awaiting another team member.</p>
+                    )}
+                  </div>
+                  <div>
+                    <h4>Verification</h4>
+                    <ul>
+                      {detail.handoff.verification_evidence.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+                {detail.handoff.policy_violations.length > 0 && (
+                  <div className="review-warning" role="status">
+                    <strong>Merge policy warning</strong>
+                    <ul>
+                      {detail.handoff.policy_violations.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {detail.handoff.last_error && (
+                  <p className="error">{detail.handoff.last_error}</p>
+                )}
               </section>
             )}
             <div className="context-grid">

@@ -3,11 +3,13 @@ from fastapi import APIRouter
 from backend.app.api.routes import (
     agents,
     claims,
+    github,
     invitations,
     login,
     plans,
     reassignments,
     reports,
+    reviews,
     workspace,
 )
 
@@ -20,3 +22,5 @@ api_router.include_router(plans.router)
 api_router.include_router(claims.router)
 api_router.include_router(reports.router)
 api_router.include_router(reassignments.router)
+api_router.include_router(github.router)
+api_router.include_router(reviews.router)

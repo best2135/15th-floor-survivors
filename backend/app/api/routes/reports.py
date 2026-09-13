@@ -5,14 +5,12 @@ from sqlalchemy import text
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import Coordinator, CurrentAgent, CurrentMember, Db
-from backend.app.api.routes.agents import session_report
 from backend.app.models import (
     AgentCredential,
     ContextRevision,
     CoordinationDecision,
     CoordinationDecisionView,
     DecisionResolutionInput,
-    Member,
     PlanItem,
     PlanProposal,
     TaskClaim,
@@ -21,7 +19,12 @@ from backend.app.models import (
     TaskReportView,
     WorkSession,
     now,
-    public_member,
+)
+from backend.app.task_details import (
+    decision_view,
+    decision_views_for_task,
+    overlap_views,
+    report_view,
 )
 
 router = APIRouter(tags=["reports"])
@@ -43,137 +46,6 @@ def claim_for_agent(
     ):
         raise HTTPException(404, "Active claim not found.")
     return claim, session
-
-
-def overlap_views(db: Session, report: TaskReport) -> list[dict]:
-    claim = db.get(TaskClaim, report.claim_id)
-    if claim is None:
-        return []
-    overlaps = []
-    for other in db.exec(
-        select(TaskClaim).where(
-            TaskClaim.status == "active",
-            TaskClaim.id != claim.id,
-        )
-    ).all():
-        task = db.get(PlanItem, other.plan_item_id)
-        context = db.get(ContextRevision, other.context_revision_id)
-        if task is None or context is None:
-            continue
-        shared_contracts = sorted(
-            set(report.contracts) & set(context.contracts)
-        )
-        other_reports = db.exec(
-            select(TaskReport).where(TaskReport.claim_id == other.id)
-        ).all()
-        shared_files = sorted(
-            set(report.changed_files).intersection(
-                file
-                for other_report in other_reports
-                for file in other_report.changed_files
-            )
-        )
-        reasons = [
-            *(f"Shared contract: {item}" for item in shared_contracts),
-            *(f"Changed file: {item}" for item in shared_files),
-        ]
-        if reasons:
-            overlaps.append(
-                {
-                    "task_id": task.id,
-                    "key": task.key,
-                    "title": task.title,
-                    "reasons": reasons,
-                }
-            )
-    return overlaps
-
-
-def report_view(db: Session, report: TaskReport) -> dict:
-    claim = db.get(TaskClaim, report.claim_id)
-    session = db.get(WorkSession, claim.work_session_id) if claim else None
-    member = db.get(Member, claim.member_id) if claim else None
-    credential = (
-        db.get(AgentCredential, session.credential_id) if session else None
-    )
-    if (
-        claim is None
-        or session is None
-        or member is None
-        or credential is None
-    ):
-        raise HTTPException(409, "Task report records are incomplete.")
-    return {
-        "id": report.id,
-        "report_key": report.report_key,
-        "kind": report.kind,
-        "blocker_kind": report.blocker_kind,
-        "summary": report.summary,
-        "changed_files": report.changed_files,
-        "contracts": report.contracts,
-        "evidence": report.evidence,
-        "created_at": report.created_at,
-        "author": public_member(member),
-        "freshness": session_report(session, credential)["freshness"],
-        "overlaps": overlap_views(db, report),
-    }
-
-
-def decision_view(db: Session, decision: CoordinationDecision) -> dict:
-    report = db.get(TaskReport, decision.report_id)
-    claim = db.get(TaskClaim, report.claim_id) if report else None
-    author = db.get(Member, claim.member_id) if claim else None
-    resolved_by = (
-        db.get(Member, decision.resolved_by_id)
-        if decision.resolved_by_id
-        else None
-    )
-    if report is None or claim is None or author is None:
-        raise HTTPException(409, "Decision records are incomplete.")
-    affected_tasks = []
-    for task_id in decision.affected_task_ids:
-        task = db.get(PlanItem, UUID(task_id))
-        if task is not None:
-            affected_tasks.append(
-                {"id": task.id, "key": task.key, "title": task.title}
-            )
-    return {
-        "id": decision.id,
-        "kind": decision.kind,
-        "status": decision.status,
-        "summary": report.summary,
-        "evidence": report.evidence,
-        "affected_tasks": affected_tasks,
-        "reported_by": public_member(author),
-        "created_at": decision.created_at,
-        "resolution": decision.resolution,
-        "resolved_by": public_member(resolved_by) if resolved_by else None,
-        "resolved_at": decision.resolved_at,
-    }
-
-
-def report_views_for_task(db: Session, task_id: UUID) -> list[dict]:
-    reports = db.exec(
-        select(TaskReport)
-        .join(TaskClaim, col(TaskReport.claim_id) == col(TaskClaim.id))
-        .where(TaskClaim.plan_item_id == task_id)
-        .order_by(col(TaskReport.created_at).desc())
-    ).all()
-    return [report_view(db, report) for report in reports]
-
-
-def decision_views_for_task(db: Session, task_id: UUID) -> list[dict]:
-    task_key = str(task_id)
-    decisions = db.exec(
-        select(CoordinationDecision).order_by(
-            col(CoordinationDecision.created_at).desc()
-        )
-    ).all()
-    return [
-        decision_view(db, decision)
-        for decision in decisions
-        if task_key in decision.affected_task_ids
-    ]
 
 
 def same_report(report: TaskReport, data: TaskReportInput) -> bool:

@@ -315,6 +315,45 @@ test("coordinator connects Linear, edits a plan, and approves it", async ({
         : { connected: false, team: null, mappings: [] },
     });
   });
+  let githubConnected = false;
+  const githubRepository = {
+    id: "101",
+    name: "example/project",
+    url: "https://github.com/example/project",
+    default_branch: "main",
+    required_checks: ["test"],
+    required_checks_known: true,
+  };
+  const githubCollaborators = members.map(
+    (member: { id: string; name: string }) => ({
+      id: `github-${member.id}`,
+      login: member.name.toLowerCase().replaceAll(" ", ""),
+    }),
+  );
+  await page.route("**/api/github/inspect", (route) =>
+    route.fulfill({
+      json: {
+        repository: githubRepository,
+        collaborators: githubCollaborators,
+      },
+    }),
+  );
+  await page.route("**/api/github/connection", (route) => {
+    if (route.request().method() === "POST") githubConnected = true;
+    return route.fulfill({
+      json: githubConnected
+        ? {
+            connected: true,
+            repository: githubRepository,
+            mappings: members.map((member: { id: string; name: string }) => ({
+              member_id: member.id,
+              github_user_id: `github-${member.id}`,
+              github_login: member.name.toLowerCase().replaceAll(" ", ""),
+            })),
+          }
+        : { connected: false, repository: null, mappings: [] },
+    });
+  });
   await page.route("**/api/plans", (route) => route.fulfill({ json: [plan] }));
   await page.route("**/api/plans/**", async (route) => {
     const request = route.request();
@@ -353,6 +392,13 @@ test("coordinator connects Linear, edits a plan, and approves it", async ({
   await page.getByRole("button", { name: "Load Linear workspace" }).click();
   await page.getByRole("button", { name: "Connect selected team" }).click();
   await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  await page.getByLabel("Repository").fill("example/project");
+  await page
+    .getByLabel("Fine-grained token")
+    .fill("github_pat_browser_test_token");
+  await page.getByRole("button", { name: "Load repository" }).click();
+  await page.getByRole("button", { name: "Connect repository" }).click();
+  await expect(page.getByText("GitHub connected")).toBeVisible();
   await page.getByLabel("Task title").fill("Build polished settings view");
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("button", { name: "Approve and publish" }).click();
@@ -510,6 +556,7 @@ test("team tables open claimed task context", async ({ page }) => {
           },
         ],
         reassignment: null,
+        handoff: null,
       },
     }),
   );
@@ -859,6 +906,148 @@ test("coordinator reassigns unfinished work after an uncertain sync", async ({
   ).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath("reassignment.png"),
+    fullPage: true,
+  });
+});
+
+test("review handoff shows GitHub evidence and policy violations", async ({
+  page,
+}) => {
+  const setup = await page.request.post("/api/setup", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      setup_key: "browser-test-setup-key-with-32-characters",
+      workspace_name: "15th Floor",
+      name: "Drew",
+      email: "drew@example.com",
+      password: "correct horse battery staple",
+    },
+  });
+  if (setup.status() === 409) {
+    await page.request.post("/api/login", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        email: "drew@example.com",
+        password: "correct horse battery staple",
+      },
+    });
+  }
+  const workspace = await page.request.get("/api/workspace");
+  const owner = (await workspace.json()).current_member;
+  const task = {
+    id: "b859a25e-89a4-42eb-bb76-3aa96e6ec7dd",
+    key: "github-handoff",
+    position: 0,
+    title: "Verify GitHub review evidence",
+    description: "Track checks, review, and merge truth.",
+    acceptance_criteria: ["Merged work remains evidence-backed."],
+    suggested_owner_member_id: owner.id,
+    owner_rationale: "Owns the integration.",
+    context: "Use the connected repository.",
+    contracts: [],
+    dependencies: [],
+    linear_issue_id: "linear-issue-7",
+    linear_identifier: "PRO-7",
+    linear_url: "https://linear.app/product/issue/PRO-7",
+  };
+  const context = {
+    id: "ee80ac61-7789-4a62-bca5-f98c84f80a34",
+    revision: 1,
+    approved_spec: {
+      title: "GitHub review",
+      task_description: task.description,
+    },
+    acceptance_criteria: task.acceptance_criteria,
+    context: task.context,
+    contracts: [],
+    dependencies: [],
+    upstream_evidence: [],
+    blockers: [],
+    valid: true,
+    repository_instructions: ["AGENTS.md"],
+  };
+  let handoff = {
+    id: "6605d056-03c1-4851-8a66-b52924d0a392",
+    claim_id: "4b410833-8954-457b-9068-2b10e6ffd6db",
+    member_id: owner.id,
+    task: {
+      id: task.id,
+      key: task.key,
+      title: task.title,
+      owner_member_id: owner.id,
+      linear_identifier: "PRO-7",
+    },
+    pull_number: 18,
+    pull_request_url: "https://github.com/example/project/pull/18",
+    base_branch: "main",
+    head_branch: "feat/github-handoff",
+    head_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    status: "awaiting_review",
+    verification_evidence: ["pytest: 28 passed", "npm test: 6 passed"],
+    required_checks: ["test"],
+    required_checks_known: true,
+    checks: [{ name: "test", status: "completed", conclusion: "success" }],
+    peer_review: {
+      login: "alice",
+      state: "APPROVED",
+      url: "https://github.com/example/project/pull/18#review-1",
+    },
+    policy_status: "pending",
+    policy_violations: [] as string[],
+    merge_commit_sha: null as string | null,
+    linear_sync_state: "not_started",
+    last_error: null as string | null,
+    submitted_at: "2026-09-11T10:00:00Z",
+    refreshed_at: "2026-09-11T10:05:00Z",
+    merged_at: null as string | null,
+  };
+  await page.route("**/api/claims", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/review-handoffs", (route) =>
+    route.fulfill({ json: [handoff] }),
+  );
+  await page.route("**/api/review-handoffs/**/refresh", async (route) => {
+    handoff = {
+      ...handoff,
+      status: "merged",
+      checks: [{ name: "test", status: "completed", conclusion: "failure" }],
+      peer_review: null,
+      policy_status: "violation",
+      policy_violations: [
+        "Required check not successful: test",
+        "Another mapped team member has not approved this commit.",
+      ],
+      merge_commit_sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      linear_sync_state: "synced",
+      refreshed_at: "2026-09-11T10:10:00Z",
+      merged_at: "2026-09-11T10:09:00Z",
+    };
+    await route.fulfill({ json: handoff });
+  });
+  await page.route(`**/api/tasks/${task.id}`, (route) =>
+    route.fulfill({
+      json: {
+        task,
+        owner,
+        context,
+        claim: null,
+        reports: [],
+        decisions: [],
+        reassignment: null,
+        handoff,
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: `PR #18 ${task.title}` }).click();
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+  await expect(page.getByText("Awaiting review")).toBeVisible();
+  await expect(page.getByText("Approved by @alice")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh review evidence" }).click();
+  await expect(page.getByText("Policy violation")).toBeVisible();
+  await expect(page.getByText("Merge policy warning")).toBeVisible();
+  await expect(page.getByText("Linear synced")).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("review-policy-warning.png"),
     fullPage: true,
   });
 });

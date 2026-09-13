@@ -53,6 +53,8 @@ def build_mcp(server: str, token: str) -> FastMCP:
             "AGENTS.md, and relevant local code before acknowledge_context. "
             "Use report_task_progress and report_task_blocker for claimed "
             "work. Retrieve coordinator resolutions with get_claim_decisions. "
+            "Use handoff_pull_request only after refreshing from main and "
+            "running the task's verification checks. "
             "Exclude credentials, source code and full conversations. "
             "Reports do not prove ongoing execution. No background loop."
         ),
@@ -216,6 +218,21 @@ def build_mcp(server: str, token: str) -> FastMCP:
             await request(f"/api/agent/claims/{claim_id}/decisions"),
         )
         return {"decisions": decisions}
+
+    @mcp.tool()
+    async def handoff_pull_request(
+        claim_id: str,
+        pull_number: int,
+        verification_evidence: list[str],
+    ) -> dict[str, Any]:
+        """Submit a pull request and verification evidence for human review."""
+        return await request(
+            f"/api/agent/claims/{claim_id}/review-handoff",
+            {
+                "pull_number": pull_number,
+                "verification_evidence": verification_evidence,
+            },
+        )
 
     return mcp
 

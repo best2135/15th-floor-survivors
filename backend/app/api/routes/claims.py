@@ -6,12 +6,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import CurrentAgent, CurrentMember, Db
-from backend.app.api.routes.agents import session_report
-from backend.app.api.routes.reassignments import reassignment_for_task
-from backend.app.api.routes.reports import (
-    decision_views_for_task,
-    report_views_for_task,
-)
 from backend.app.core.security import decrypt_provider_secret
 from backend.app.integrations.linear import LinearAPIError, issue_owner
 from backend.app.models import (
@@ -30,85 +24,15 @@ from backend.app.models import (
     TaskDetailView,
     WorkSession,
     now,
-    public_member,
+)
+from backend.app.task_details import (
+    claim_view,
+    decision_views_for_task,
+    latest_context,
+    task_detail_view,
 )
 
 router = APIRouter(tags=["claims"])
-
-
-def latest_context(
-    db: Session, task_id: UUID, *, valid_only: bool = True
-) -> ContextRevision:
-    statement = select(ContextRevision).where(
-        ContextRevision.plan_item_id == task_id
-    )
-    if valid_only:
-        statement = statement.where(col(ContextRevision.valid).is_(True))
-    context = db.exec(
-        statement.order_by(col(ContextRevision.revision).desc())
-    ).first()
-    if context is None:
-        raise HTTPException(409, "This task has no valid approved context.")
-    return context
-
-
-def context_view(context: ContextRevision) -> dict:
-    return {
-        "id": context.id,
-        "revision": context.revision,
-        "approved_spec": context.approved_spec,
-        "acceptance_criteria": context.acceptance_criteria,
-        "context": context.context,
-        "contracts": context.contracts,
-        "dependencies": context.dependencies,
-        "upstream_evidence": context.upstream_evidence,
-        "blockers": context.blockers,
-        "valid": context.valid,
-        "repository_instructions": ["AGENTS.md"],
-    }
-
-
-def claim_view(db: Session, claim: TaskClaim) -> dict:
-    task = db.get(PlanItem, claim.plan_item_id)
-    context = db.get(ContextRevision, claim.context_revision_id)
-    session = db.get(WorkSession, claim.work_session_id)
-    credential = (
-        db.get(AgentCredential, session.credential_id) if session else None
-    )
-    if (
-        task is None
-        or context is None
-        or task.linear_identifier is None
-        or session is None
-        or credential is None
-    ):
-        raise HTTPException(409, "Claim records are incomplete.")
-    acknowledged = (
-        db.get(ContextRevision, claim.acknowledged_context_revision_id)
-        if claim.acknowledged_context_revision_id
-        else None
-    )
-    return {
-        "id": claim.id,
-        "status": claim.status,
-        "member_id": claim.member_id,
-        "work_session_id": claim.work_session_id,
-        "branch": claim.branch,
-        "worktree": claim.worktree,
-        "claimed_at": claim.claimed_at,
-        "acknowledged_context_revision": (
-            acknowledged.revision if acknowledged else None
-        ),
-        "activity": session_report(session, credential),
-        "task": {
-            "id": task.id,
-            "key": task.key,
-            "title": task.title,
-            "owner_member_id": task.suggested_owner_member_id,
-            "linear_identifier": task.linear_identifier,
-        },
-        "context": context_view(context),
-    }
 
 
 def claim_prerequisites(
@@ -381,30 +305,4 @@ def active_claims(member: CurrentMember, db: Db):
 
 @router.get("/api/tasks/{task_id}", response_model=TaskDetailView)
 def task_detail(task_id: UUID, member: CurrentMember, db: Db):
-    task = db.get(PlanItem, task_id)
-    if task is None:
-        raise HTTPException(404, "Task not found.")
-    proposal = db.get(PlanProposal, task.proposal_id)
-    owner = db.get(Member, task.suggested_owner_member_id)
-    if (
-        proposal is None
-        or proposal.workspace_id != member.workspace_id
-        or owner is None
-    ):
-        raise HTTPException(404, "Task not found.")
-    context = latest_context(db, task.id, valid_only=False)
-    claim = db.exec(
-        select(TaskClaim).where(
-            TaskClaim.plan_item_id == task.id,
-            TaskClaim.status == "active",
-        )
-    ).first()
-    return {
-        "task": task,
-        "owner": public_member(owner),
-        "context": context_view(context),
-        "claim": claim_view(db, claim) if claim else None,
-        "reports": report_views_for_task(db, task.id),
-        "decisions": decision_views_for_task(db, task.id),
-        "reassignment": reassignment_for_task(db, task.id),
-    }
+    return task_detail_view(db, task_id, member.workspace_id)

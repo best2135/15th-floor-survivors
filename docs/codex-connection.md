@@ -1,6 +1,6 @@
 # Connect an existing Codex client
 
-The server uses standalone FastMCP 3. This connector is for a member who has already joined the workspace. It exposes connection, planning, claiming, context acknowledgment, task reporting, and decision retrieval tools. It does not create Codex chats or run a background work loop.
+The server uses standalone FastMCP 3. This connector is for a member who has already joined the workspace. It exposes connection, planning, claiming, context acknowledgment, task reporting, decision retrieval, and review handoff tools. It does not create Codex chats or run a background work loop.
 
 ## Windows setup
 
@@ -24,6 +24,8 @@ After reconnecting, `check_connection` also rebinds the member's single active c
 The coordinator's Codex can use `submit_plan` to create a draft for human review. After a coordinator approves and synchronizes a plan, an assigned member's Codex uses `claim_task` with the task ID plus its branch and worktree references. The returned context package identifies its revision and points the agent to `AGENTS.md`. After reading that package, the repository instructions, and relevant local code, the same session calls `acknowledge_context` with the returned claim and context revision IDs.
 
 For acknowledged claims, use `report_task_progress` for concise progress and `report_task_blocker` for implementation, scope, or contract blockers. Changed-file and contract references produce overlap warnings without uploading file contents. Scope and contract blockers enter the coordinator's decision queue and keep affected context unavailable until reassessment. Use `get_claim_decisions` to retrieve open questions and durable resolutions.
+
+After refreshing the task branch from main and running its required verification, use `handoff_pull_request` with the claim ID, pull request number, and concise check results. The pull request must be in the connected repository, target its default branch, use the claimed branch, be authored by the mapped owner, and mention the Linear task identifier or task key. Handoff releases the implementation claim and moves the task to review without marking it complete. The app reads GitHub checks, mapped peer approval, and merge evidence; only confirmed GitHub merge updates completion and Linear.
 
 Codex configuration may be shared across its interfaces, but this must be verified on the team's actual Windows installations. A blocked launch, missing uv executable, locked credential store, or unavailable workspace is a setup failure, not a successful connection.
 
