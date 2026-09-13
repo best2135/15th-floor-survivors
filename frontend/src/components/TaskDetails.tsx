@@ -75,6 +75,8 @@ export function TaskDetails({
   const [requestKey, setRequestKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [checkingLinear, setCheckingLinear] = useState(false);
+  const [revisionWork, setRevisionWork] = useState("");
   const [earlyStartContracts, setEarlyStartContracts] = useState<
     Record<string, string>
   >({});
@@ -85,6 +87,7 @@ export function TaskDetails({
       setError("");
       setReassigning(false);
       setEarlyStartContracts({});
+      setRevisionWork("");
       return;
     }
     api<TaskDetail>(`/tasks/${taskId}`)
@@ -160,6 +163,44 @@ export function TaskDetails({
           `/tasks/${taskId}/dependencies/${dependency.task_id}/early-start`,
           "POST",
           { contract },
+        ),
+      );
+      await onChanged();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkLinear() {
+    if (!taskId) return;
+    setCheckingLinear(true);
+    setError("");
+    try {
+      setDetail(
+        await api<TaskDetail>(`/tasks/${taskId}/linear-refresh`, "POST", {}),
+      );
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setCheckingLinear(false);
+    }
+  }
+
+  async function approveRevision() {
+    if (!detail?.reassessment || !taskId) return;
+    const ownerChanged =
+      detail.reassessment.previous_owner.id !==
+      detail.reassessment.proposed_owner.id;
+    setBusy(true);
+    setError("");
+    try {
+      setDetail(
+        await api<TaskDetail>(
+          `/reassessments/${detail.reassessment.id}/approve`,
+          "POST",
+          ownerChanged ? { unfinished_work: revisionWork } : {},
         ),
       );
       await onChanged();
@@ -251,6 +292,20 @@ export function TaskDetails({
                   <ExternalLink size={13} />
                 </a>
               )}
+              {coordinator && detail.task.linear_identifier && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={checkingLinear}
+                  onClick={checkLinear}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={checkingLinear ? "spin" : ""}
+                  />
+                  Check Linear
+                </Button>
+              )}
               {coordinator &&
                 members.some((member) => member.id !== detail.owner.id) && (
                   <Button
@@ -282,6 +337,101 @@ export function TaskDetails({
               <h3>Task context</h3>
               <p>{detail.context.context || "None"}</p>
             </section>
+            {detail.reassessment && (
+              <section className="reassessment-review">
+                <div className="reassessment-heading">
+                  <div>
+                    <h3>Context reassessment</h3>
+                    <p>{detail.reassessment.summary}</p>
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className={`status-pill ${
+                      detail.reassessment.status === "approved"
+                        ? "status-joined"
+                        : "status-unknown"
+                    }`}
+                  >
+                    {detail.reassessment.status}
+                  </Badge>
+                </div>
+                <div className="reassessment-affected">
+                  <span>Affected work</span>
+                  {detail.reassessment.affected_tasks.map((task) => (
+                    <Badge key={task.id} variant="outline">
+                      {task.key}
+                    </Badge>
+                  ))}
+                </div>
+                <div className="data-table reassessment-diff">
+                  <Table aria-label="Context changes">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Field</TableHead>
+                        <TableHead>Before</TableHead>
+                        <TableHead>After</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {detail.context_diff.map((change) => (
+                        <TableRow key={change.field}>
+                          <TableCell>
+                            <strong>{change.field}</strong>
+                          </TableCell>
+                          <TableCell>{change.before}</TableCell>
+                          <TableCell>{change.after}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                {detail.reassessment.status === "pending" ? (
+                  <>
+                    <p className="reassessment-note">
+                      Coordination actions are waiting for approval. Local
+                      editing cannot be forcibly paused.
+                    </p>
+                    {coordinator &&
+                      detail.reassessment.previous_owner.id !==
+                        detail.reassessment.proposed_owner.id && (
+                        <label>
+                          Unfinished work handling
+                          <Textarea
+                            value={revisionWork}
+                            onChange={(event) =>
+                              setRevisionWork(event.target.value)
+                            }
+                            minLength={1}
+                            maxLength={1000}
+                          />
+                        </label>
+                      )}
+                    {coordinator && (
+                      <Button
+                        size="sm"
+                        disabled={
+                          busy ||
+                          (detail.reassessment.previous_owner.id !==
+                            detail.reassessment.proposed_owner.id &&
+                            !revisionWork.trim())
+                        }
+                        onClick={approveRevision}
+                      >
+                        {busy && <Loader2 className="spin" />}
+                        Approve revision
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <p className="reassessment-note">
+                    {detail.claim?.acknowledged_context_revision ===
+                    detail.context.revision
+                      ? `Context revision ${detail.context.revision} acknowledged.`
+                      : `Agents must acknowledge context revision ${detail.context.revision} before reporting or handoff.`}
+                  </p>
+                )}
+              </section>
+            )}
             {detail.dependencies.length > 0 && (
               <section className="context-section task-dependencies">
                 <h3>Dependencies</h3>

@@ -515,7 +515,15 @@ test("team tables open claimed task context", async ({ page }) => {
           linear_url: "https://linear.app/product/issue/PRO-7",
         },
         owner,
-        context,
+        context: {
+          ...context,
+          id: "8d93c8e9-8534-40c2-93d5-3bdf7874501b",
+          revision: 2,
+          approved_spec: {
+            ...context.approved_spec,
+            task_description: "Claim revised synchronized work.",
+          },
+        },
         claim,
         reports: [
           {
@@ -574,6 +582,27 @@ test("team tables open claimed task context", async ({ page }) => {
           eligible: false,
           reason: "Waiting for claim-contract to merge.",
         },
+        reassessment: {
+          id: "a7cf2d80-bdb7-41bb-a20e-739919686424",
+          source: "linear",
+          status: "pending",
+          summary: "Linear changed description on claim-api.",
+          changed_fields: ["description"],
+          affected_tasks: [
+            { id: taskId, key: "claim-api", title: "Build task claims" },
+          ],
+          previous_owner: owner,
+          proposed_owner: owner,
+          created_at: "2026-09-11T06:08:00Z",
+          approved_at: null,
+        },
+        context_diff: [
+          {
+            field: "Description",
+            before: "Claim synchronized assigned work.",
+            after: "Claim revised synchronized work.",
+          },
+        ],
       },
     }),
   );
@@ -587,6 +616,15 @@ test("team tables open claimed task context", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByText("Acknowledged r1")).toBeVisible();
   await expect(page.getByText("Reassessment required")).toBeVisible();
+  await expect(
+    page.getByRole("table", { name: "Context changes" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: "Claim revised synchronized work." }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Approve revision" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("table", { name: "Task dependencies" }),
   ).toBeVisible();

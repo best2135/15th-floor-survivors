@@ -21,6 +21,11 @@ from backend.app.models import (
     now,
     public_member,
 )
+from backend.app.reassessments import (
+    context_diff,
+    reassessment_for_task,
+    reassessment_view,
+)
 
 
 def session_report(session: WorkSession, credential: AgentCredential) -> dict:
@@ -373,6 +378,7 @@ def task_detail_view(db: Session, task_id: UUID, workspace_id: int) -> dict:
             TaskClaim.status == "active",
         )
     ).first()
+    reassessment = reassessment_for_task(db, task.id)
     return {
         "task": task,
         "owner": public_member(owner),
@@ -384,4 +390,8 @@ def task_detail_view(db: Session, task_id: UUID, workspace_id: int) -> dict:
         "handoff": handoff_for_task(db, task.id),
         "dependencies": dependency_views(db, task),
         "eligibility": task_eligibility(db, task),
+        "reassessment": (
+            reassessment_view(db, reassessment) if reassessment else None
+        ),
+        "context_diff": context_diff(db, reassessment),
     }

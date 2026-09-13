@@ -20,6 +20,11 @@ from backend.app.models import (
     WorkSession,
     now,
 )
+from backend.app.reassessments import (
+    approve_reassessment,
+    create_reassessment,
+    task_state,
+)
 from backend.app.task_details import (
     decision_view,
     decision_views_for_task,
@@ -199,6 +204,31 @@ def resolve_decision(
         if decision.resolution != data.resolution:
             raise HTTPException(409, "This decision is already resolved.")
         return decision_view(db, decision)
+    report = db.get(TaskReport, decision.report_id)
+    claim = db.get(TaskClaim, report.claim_id) if report else None
+    task = db.get(PlanItem, claim.plan_item_id) if claim else None
+    if report is None or claim is None or task is None:
+        raise HTTPException(409, "Decision records are incomplete.")
+    after = task_state(task)
+    if decision.kind == "contract" and report.contracts:
+        after["contracts"] = report.contracts
+    resolution_context = f"Coordinator resolution: {data.resolution}"
+    after["context"] = "\n\n".join(
+        value for value in (str(after["context"]), resolution_context) if value
+    )
+    reassessment = create_reassessment(
+        db,
+        task,
+        after,
+        source="decision",
+        source_key=str(report.id),
+        summary=(f"Decision resolved: {report.summary} — {data.resolution}"),
+        affected_task_ids=[UUID(item) for item in decision.affected_task_ids],
+    )
+    if reassessment is None:
+        raise HTTPException(409, "The decision does not revise task context.")
+    approve_reassessment(db, reassessment.id, coordinator)
+    db.refresh(decision)
     decision.status = "resolved"
     decision.resolution = data.resolution
     decision.resolved_by_id = coordinator.id

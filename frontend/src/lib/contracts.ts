@@ -132,6 +132,19 @@ export type Reassignment = {
   completed_at: string | null;
 };
 
+export type Reassessment = {
+  id: string;
+  source: "linear" | "decision";
+  status: "pending" | "approved";
+  summary: string;
+  changed_fields: string[];
+  affected_tasks: { id: string; key: string; title: string }[];
+  previous_owner: Member;
+  proposed_owner: Member;
+  created_at: string;
+  approved_at: string | null;
+};
+
 export type TaskDetail = {
   task: {
     id: string;
@@ -165,4 +178,10 @@ export type TaskDetail = {
     eligible: boolean;
     reason: string;
   };
+  reassessment: Reassessment | null;
+  context_diff: {
+    field: string;
+    before: string;
+    after: string;
+  }[];
 };

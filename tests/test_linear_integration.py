@@ -152,3 +152,38 @@ def test_linear_dependency_marks_prerequisite_as_blocking(monkeypatch):
         "issueId": "linear-prerequisite",
         "relatedIssueId": "linear-dependent",
     }
+
+
+def test_linear_issue_state_reads_substantive_fields(monkeypatch):
+    monkeypatch.setattr(
+        linear.httpx,
+        "post",
+        lambda *args, **kwargs: response(
+            {
+                "data": {
+                    "issue": {
+                        "id": "linear-dependent",
+                        "title": "Dependent task",
+                        "description": "Updated requirements.",
+                        "assignee": {"id": "linear-alice"},
+                        "inverseRelations": {
+                            "nodes": [
+                                {
+                                    "id": "relation-1",
+                                    "type": "blocks",
+                                    "issue": {"id": "linear-prerequisite"},
+                                }
+                            ]
+                        },
+                    }
+                }
+            }
+        ),
+    )
+    assert linear.issue_state("lin_api_test_key", "linear-dependent") == {
+        "title": "Dependent task",
+        "description": "Updated requirements.",
+        "assignee_id": "linear-alice",
+        "dependency_issue_ids": ["linear-prerequisite"],
+        "relation_ids": {"linear-prerequisite": "relation-1"},
+    }

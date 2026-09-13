@@ -84,6 +84,12 @@ Dependency edges publish as Linear blocking relations before a batch becomes
 claimable. A prerequisite needs confirmed GitHub merge evidence unless the
 coordinator authorizes an early start against a contract shared by both tasks.
 
+Task details can check the synchronized Linear issue for requirement, owner,
+or dependency changes. Substantive differences create a pending context
+revision for the changed task and affected dependents; whitespace-only changes
+and comments do not. Coordinator approval preserves the comparison, updates
+active claims to the new revision, and requires agents to acknowledge again.
+
 This private MVP uses one coordinator-owned personal API key. OAuth is required
 before distributing the app to unrelated workspaces. Real Linear verification
 still requires a coordinator-provided key and selected team.
@@ -119,6 +125,7 @@ backend/
     task_details.py      # Task context and detail read projection
     review_handoffs.py   # Review, merge, and completion transitions
     plan_sync.py         # Durable Linear plan synchronization
+    reassessments.py     # Context comparisons and revision approval
     api/
       main.py            # Router assembly
       deps.py            # Database and authentication dependencies
