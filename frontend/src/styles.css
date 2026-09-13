@@ -1134,6 +1134,11 @@ h1 {
 .session-composer [data-slot="textarea"]:focus-visible {
   outline: 0;
 }
+.usage-blocked {
+  margin: 0 5px 9px;
+  color: var(--amber-text);
+  font-size: 12px;
+}
 .composer-controls {
   display: flex;
   align-items: center;

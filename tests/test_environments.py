@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 from starlette.websockets import WebSocketDisconnect
 
+from backend.app.api.routes.environments import claim_next_prompt
 from backend.app.core.db import engine
 from backend.app.main import app
 from backend.app.models import EnvironmentPairing, LocalEnvironment, now
@@ -170,6 +171,93 @@ def test_codex_usage_is_normalized_without_account_metadata():
     assert normalized["weekly_remaining"] == 39
     assert "accountId" not in normalized
     assert "planType" not in normalized
+
+
+def test_fresh_exhausted_usage_blocks_new_prompt_work():
+    workspace = setup_coordinator()
+    coordinator = workspace.coordinator
+    member = coordinator.get("/api/workspace").json()["current_member"]
+    pairing = coordinator.post("/api/environments/pairing-codes").json()
+    environment_id = str(uuid4())
+    paired = TestClient(app, headers={"X-Requested-With": "workspace"}).post(
+        "/api/agent-environments/pair",
+        json={
+            "code": pairing["code"],
+            "environment_id": environment_id,
+            "label": "Drew Windows",
+            "platform": "windows",
+        },
+    )
+    agent = TestClient(
+        app,
+        headers={
+            "Authorization": f"Bearer {paired.json()['token']}",
+            "X-Requested-With": "workspace",
+        },
+    )
+
+    def report_usage(remaining: int):
+        return agent.post(
+            "/api/agent-environments/heartbeat",
+            json={
+                "usage_sharing": True,
+                "session_remaining": remaining,
+                "session_resets_at": (now() + timedelta(hours=1)).isoformat(),
+                "usage_checked_at": now().isoformat(),
+            },
+        )
+
+    session = coordinator.post(
+        "/api/collaboration-sessions",
+        json={
+            "session_key": "usage-room-v1",
+            "title": "Usage limits",
+            "workflow": "prompt",
+            "permission_mode": "workspace_write",
+            "participant_ids": [member["id"]],
+        },
+    ).json()
+    prompt_payload = {
+        "request_key": "usage-prompt-v1",
+        "target_member_id": member["id"],
+        "prompt": "Run the next focused change.",
+        "permission_mode": "workspace_write",
+    }
+    assert report_usage(0).json()["usage_state"] == "exhausted"
+    blocked = coordinator.post(
+        f"/api/collaboration-sessions/{session['session']['id']}"
+        "/prompt-requests",
+        json=prompt_payload,
+    )
+    assert blocked.status_code == 409
+    assert "exhausted" in blocked.json()["detail"]
+
+    assert report_usage(50).status_code == 200
+    prompt = coordinator.post(
+        f"/api/collaboration-sessions/{session['session']['id']}"
+        "/prompt-requests",
+        json=prompt_payload,
+    ).json()
+    assert report_usage(0).status_code == 200
+    assert (
+        coordinator.post(
+            f"/api/prompt-requests/{prompt['id']}/approve"
+        ).status_code
+        == 409
+    )
+    assert report_usage(50).status_code == 200
+    assert (
+        coordinator.post(
+            f"/api/prompt-requests/{prompt['id']}/approve"
+        ).status_code
+        == 200
+    )
+    assert report_usage(0).status_code == 200
+    assert claim_next_prompt(UUID(environment_id)) is None
+    assert report_usage(50).status_code == 200
+    claimed = claim_next_prompt(UUID(environment_id))
+    assert claimed is not None
+    assert claimed["prompt_request_id"] == prompt["id"]
 
 
 def test_environment_socket_claims_and_reports_an_approved_prompt():

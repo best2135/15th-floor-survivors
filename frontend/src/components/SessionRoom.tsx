@@ -123,9 +123,13 @@ export function SessionRoom({
       ),
     [detail],
   );
+  const targetEnvironment = environments.find(
+    (environment) => environment.member.id === target,
+  );
+  const targetExhausted = targetEnvironment?.usage_state === "exhausted";
 
   async function sendMessage() {
-    if (!detail || !message.trim()) return;
+    if (!detail || !message.trim() || targetExhausted) return;
     setBusy(true);
     setError("");
     try {
@@ -414,6 +418,12 @@ export function SessionRoom({
               }
             }}
           />
+          {targetExhausted && (
+            <p className="usage-blocked" role="status">
+              {targetEnvironment.member.name}&apos;s Codex usage is exhausted.
+              New requests resume after its next reported reset.
+            </p>
+          )}
           <div className="composer-controls">
             <Select
               value={target}
@@ -453,7 +463,9 @@ export function SessionRoom({
             <Button
               size="icon"
               aria-label="Send"
-              disabled={!participant || busy || !message.trim()}
+              disabled={
+                !participant || busy || !message.trim() || targetExhausted
+              }
               onClick={sendMessage}
             >
               {busy ? <Loader2 className="spin" /> : <Send />}

@@ -1228,4 +1228,44 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     path: test.info().outputPath("idea-session.png"),
     fullPage: true,
   });
+
+  const pairing = await page.request.post("/api/environments/pairing-codes", {
+    headers: { "X-Requested-With": "workspace" },
+  });
+  const pairingBody = await pairing.json();
+  const paired = await page.request.post("/api/agent-environments/pair", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      code: pairingBody.code,
+      environment_id: crypto.randomUUID(),
+      label: "Drew Windows",
+      platform: "windows",
+    },
+  });
+  const environment = await paired.json();
+  await page.request.post("/api/agent-environments/heartbeat", {
+    headers: {
+      Authorization: `Bearer ${environment.token}`,
+      "X-Requested-With": "workspace",
+    },
+    data: {
+      usage_sharing: true,
+      session_remaining: 0,
+      session_resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+      usage_checked_at: new Date().toISOString(),
+    },
+  });
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await page.getByRole("button", { name: "Readiness summary" }).click();
+  await page.getByLabel("Message target").click();
+  await page.getByRole("option", { name: "Drew's Codex" }).click();
+  await page.getByLabel("Message or prompt").fill("Start another run.");
+  await expect(
+    page.getByText("Drew's Codex usage is exhausted.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await page.screenshot({
+    path: test.info().outputPath("usage-exhausted.png"),
+    fullPage: true,
+  });
 });

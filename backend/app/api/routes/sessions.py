@@ -6,6 +6,7 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import Coordinator, CurrentMember, Db
+from backend.app.core.usage import usage_state
 from backend.app.models import (
     AgentPermissionRequest,
     CollaborationSession,
@@ -17,6 +18,7 @@ from backend.app.models import (
     IdeaInput,
     IdeaStatusInput,
     IdeaView,
+    LocalEnvironment,
     Member,
     PermissionDecisionInput,
     PermissionRequestView,
@@ -79,6 +81,22 @@ def require_participant(
 ) -> None:
     if db.get(SessionParticipant, (session_id, member_id)) is None:
         raise HTTPException(403, "Join this session before contributing.")
+
+
+def require_usage_capacity(db: Session, member_id: UUID) -> None:
+    environment = db.exec(
+        select(LocalEnvironment)
+        .where(
+            LocalEnvironment.member_id == member_id,
+            col(LocalEnvironment.revoked).is_(False),
+        )
+        .order_by(col(LocalEnvironment.last_seen_at).desc())
+    ).first()
+    if environment is not None and usage_state(environment) == "exhausted":
+        raise HTTPException(
+            409,
+            "This Codex environment has exhausted its reported usage limit.",
+        )
 
 
 def event_view(db: Session, event: SessionEvent) -> dict:
@@ -514,6 +532,7 @@ def create_prompt_request(
             raise HTTPException(409, "This prompt key has other content.")
         response.status_code = 200
         return prompt_view(db, existing)
+    require_usage_capacity(db, data.target_member_id)
     prompt = PromptRequest(
         session_id=record.id,
         request_key=data.request_key,
@@ -562,6 +581,8 @@ def decide_prompt(
         return prompt
     if prompt.status != "waiting_for_owner":
         raise HTTPException(409, "This prompt request is already decided.")
+    if status == "approved":
+        require_usage_capacity(db, member.id)
     prompt.status = status
     prompt.decided_at = now()
     db.add(prompt)

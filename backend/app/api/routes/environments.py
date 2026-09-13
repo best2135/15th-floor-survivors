@@ -22,6 +22,7 @@ from backend.app.core.security import (
     digest,
     encrypt_provider_secret,
 )
+from backend.app.core.usage import usage_state
 from backend.app.models import (
     AgentPermissionRequest,
     EnvironmentCredentialIssued,
@@ -67,32 +68,7 @@ def environment_view(db: Session, environment: LocalEnvironment) -> dict:
         raise HTTPException(409, "Environment owner is unavailable.")
     current = now()
     connected = environment.last_seen_at > current - timedelta(minutes=2)
-    if not environment.usage_sharing:
-        usage_state = "private"
-    elif environment.usage_checked_at is None or (
-        environment.session_remaining is None
-        and environment.weekly_remaining is None
-    ):
-        usage_state = "unknown"
-    elif environment.usage_checked_at < current - timedelta(minutes=10):
-        usage_state = "stale"
-    else:
-        remaining = [
-            value
-            for value in (
-                environment.session_remaining,
-                environment.weekly_remaining,
-            )
-            if value is not None
-        ]
-        lowest = min(remaining)
-        usage_state = (
-            "exhausted"
-            if lowest <= 0
-            else "low"
-            if lowest < 20
-            else "available"
-        )
+    state = usage_state(environment)
     return {
         "id": environment.id,
         "member": public_member(member),
@@ -100,7 +76,7 @@ def environment_view(db: Session, environment: LocalEnvironment) -> dict:
         "platform": environment.platform,
         "connection": "connected" if connected else "offline",
         "capabilities": environment.capabilities,
-        "usage_state": usage_state,
+        "usage_state": state,
         "session_remaining": (
             environment.session_remaining
             if environment.usage_sharing
@@ -155,6 +131,11 @@ def claim_next_prompt(environment_id: UUID) -> dict | None:
     with Session(engine) as db:
         environment = db.get(LocalEnvironment, environment_id)
         if environment is None or environment.revoked:
+            return None
+        if usage_state(environment) == "exhausted":
+            environment.last_seen_at = now()
+            db.add(environment)
+            db.commit()
             return None
         active = db.exec(
             select(PromptRequest.id).where(
