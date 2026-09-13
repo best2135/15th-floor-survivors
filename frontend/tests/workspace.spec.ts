@@ -1268,4 +1268,24 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     path: test.info().outputPath("usage-exhausted.png"),
     fullPage: true,
   });
+
+  await page.getByRole("button", { name: "Agent workspace" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Agent workspace" }),
+  ).toBeVisible();
+  const environmentUrl = page.getByLabel("T3 Code environment URL");
+  await environmentUrl.fill("http://example.com");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Use HTTPS, or an HTTP loopback address",
+  );
+  await environmentUrl.fill("http://127.0.0.1:41235");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(
+    page.locator('iframe[title="Local T3 Code agent workspace"]'),
+  ).toHaveAttribute("src", "http://127.0.0.1:41235");
+  await page.screenshot({
+    path: test.info().outputPath("agent-workspace.png"),
+    fullPage: true,
+  });
 });

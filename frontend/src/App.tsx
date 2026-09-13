@@ -8,9 +8,11 @@ import {
   Moon,
   Plus,
   Sun,
+  TerminalSquare,
   Users,
 } from "lucide-react";
 
+import { AgentWorkspace } from "@/components/AgentWorkspace";
 import { DecisionQueue } from "@/components/DecisionQueue";
 import { NewSessionDialog } from "@/components/NewSessionDialog";
 import { PlanReview } from "@/components/PlanReview";
@@ -30,7 +32,7 @@ import type {
   Workspace,
 } from "@/lib/contracts";
 
-type Page = "team" | "plans" | "decisions" | "session";
+type Page = "team" | "plans" | "decisions" | "session" | "agent";
 
 function initials(name: string) {
   return name
@@ -102,19 +104,23 @@ export default function App() {
   const pageName =
     page === "session"
       ? selectedSession?.title || "Session"
-      : page === "team"
-        ? "Team overview"
-        : page === "plans"
-          ? "Plan review"
-          : "Decision queue";
+      : page === "agent"
+        ? "Agent workspace"
+        : page === "team"
+          ? "Team overview"
+          : page === "plans"
+            ? "Plan review"
+            : "Decision queue";
   const PageIcon =
     page === "session"
       ? MessageSquareText
-      : page === "team"
-        ? Users
-        : page === "plans"
-          ? ClipboardCheck
-          : CircleHelp;
+      : page === "agent"
+        ? TerminalSquare
+        : page === "team"
+          ? Users
+          : page === "plans"
+            ? ClipboardCheck
+            : CircleHelp;
 
   async function signOut() {
     setError("");
@@ -171,6 +177,14 @@ export default function App() {
             <span className="empty-session-nav">No sessions yet</span>
           )}
         </div>
+        <Button
+          variant="ghost"
+          className={`nav-item ${page === "agent" ? "active" : ""}`}
+          aria-current={page === "agent" ? "page" : undefined}
+          onClick={() => setPage("agent")}
+        >
+          <TerminalSquare size={16} /> Agent workspace
+        </Button>
         <div className="sidebar-section">Project</div>
         <Button
           variant="ghost"
@@ -228,7 +242,13 @@ export default function App() {
           </Button>
         </header>
         <main
-          className={`content ${page === "session" ? "session-page" : ""}`}
+          className={`content ${
+            page === "session"
+              ? "session-page"
+              : page === "agent"
+                ? "agent-page"
+                : ""
+          }`}
           id="main-content"
         >
           {error && (
@@ -236,7 +256,9 @@ export default function App() {
               {error}
             </p>
           )}
-          {page === "session" && selectedSessionId ? (
+          {page === "agent" ? (
+            <AgentWorkspace />
+          ) : page === "session" && selectedSessionId ? (
             <SessionRoom
               sessionId={selectedSessionId}
               workspace={workspace}

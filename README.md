@@ -67,6 +67,20 @@ intent, and participants. Prompt sessions provide the shared timeline, explicit
 owner-targeted Codex requests, and internal ideas. Ideas remain inside the
 workspace and never publish directly to Linear.
 
+Open **Agent workspace** to use the member's local T3 Code environment inside
+the team application. Start the pinned runtime on that computer, complete T3's
+local pairing flow, and enter its base URL in the Agent workspace header:
+
+```sh
+npx t3@0.0.40 --port 41235
+```
+
+The environment URL is stored in that browser only. T3 owns the private Codex
+threads, terminal, Git, worktrees, checkpoints, diffs, and pull-request tools;
+the FastAPI service cannot read the embedded origin. Shared prompt dispatch and
+approval relay still use the transitional connector below until the T3 RPC
+bridge replaces it.
+
 From a session's People panel, choose **Pair my Codex**. On the owning computer,
 run:
 

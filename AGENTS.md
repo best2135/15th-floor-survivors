@@ -17,6 +17,7 @@ Applies to this repository and its subdirectories only.
 - Backend: Python, FastAPI, SQLModel/Pydantic, PostgreSQL, and uv. Follow the backend section of the spec for concurrency, validation, and persistence.
 - MCP servers: use standalone FastMCP 3 (`from fastmcp import FastMCP`), constrained to major version 3.
 - Frontend: React/TypeScript, Tailwind CSS, and shadcn/ui; Electron is a thin Windows wrapper around the same interface.
+- Reuse the version-pinned T3 Code local server and embedded Agent workspace for Codex threads, terminals, Git, worktrees, diffs, checkpoints, and pull-request tooling. Do not rebuild those features or vendor T3's private monorepo packages. Keep T3 URLs, credentials, and local paths on the member's device.
 - Product shell: projects and sessions on the left, the active Prompt or Structured delivery session in the center, and participants, ideas, context, decisions, and usage on the right. Keep color limited to compact semantic status.
 - Local environments own Codex App Server, credentials, files, Git, terminals, and permission decisions. The shared service receives only approved prompts and normalized safe events over authenticated outbound connections.
 - Use shadcn/ui primitives whenever the registry provides the needed control or data display. This includes buttons, inputs, dialogs, tables, tabs, badges, avatars, and selects. Style those primitives with project tokens instead of rebuilding substitutes.

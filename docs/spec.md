@@ -25,7 +25,8 @@ Linear. It has one React interface for the web and Electron desktop app.
 - Linear receives only human-approved tasks from Structured delivery. Ideas,
   chat messages, and Prompt sessions never publish directly to Linear.
 - FastMCP remains a compatibility path for work started in normal Codex clients.
-  Codex App Server is the primary integration for the application wrapper.
+  A version-pinned T3 Code server is the primary local runtime and owns its
+  Codex App Server integration.
 
 ## Workflows
 
@@ -103,16 +104,17 @@ It finishes as `needs_input`, `completed`, `failed`, `cancelled`, or
 
 ## Local environments
 
-Each member pairs a local environment using a short-lived, single-use code.
-The harness exchanges it for a revocable device credential stored in Windows
-Credential Manager and maintains an authenticated outbound WebSocket to the
-shared service. Members do not open inbound ports.
+Each member connects an authenticated T3 Code environment using a local-only
+URL or T3's remote connection flow. The browser or Electron client keeps that
+environment connection alongside its authenticated connection to the shared
+service. Members do not open public inbound ports.
 
-The environment owns Codex App Server, filesystem access, Git, terminals,
-worktrees, and provider credentials. It reports capabilities and normalized
-events. Absolute local paths and provider credentials stay local. Project
-identity uses the normalized Git remote; each device privately maps it to a
-checkout.
+The T3 Code environment owns Codex App Server, provider threads, filesystem
+access, Git, terminals, worktrees, checkpoints, diffs, pull-request tooling,
+and provider credentials. The client reports only approved normalized events
+to the shared service. Absolute local paths and provider credentials stay
+local. Project identity uses the normalized Git remote; each device privately
+maps it to a checkout.
 
 Electron manages the harness while open. An optional visible background mode
 may be added after the foreground Windows flow is verified.
@@ -162,6 +164,8 @@ agent event, and usage freshness as separate facts.
 
 - Left sidebar: projects and recent sessions.
 - Center: Prompt chat or Structured delivery activity with a shared composer.
+- Agent workspace: the member's embedded T3 Code interface for local Codex,
+  terminal, diff, checkpoint, and Git work.
 - Right panel: participants, internal ideas, context, decisions, and usage.
 - Session header: workflow, repository, branch, and run state.
 - Expandable drawer: diffs, checks, and bounded terminal results.
