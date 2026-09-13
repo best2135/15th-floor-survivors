@@ -1,11 +1,21 @@
+import asyncio
 import secrets
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import ValidationError
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import CurrentEnvironment, CurrentMember, Db
+from backend.app.api.routes.sessions import append_event, session_record
+from backend.app.core.db import engine
 from backend.app.core.security import (
     decrypt_provider_secret,
     digest,
@@ -17,14 +27,28 @@ from backend.app.models import (
     EnvironmentPairing,
     EnvironmentPairingIssued,
     EnvironmentPairInput,
+    EnvironmentPromptEventInput,
     LocalEnvironment,
     LocalEnvironmentView,
     Member,
+    PromptRequest,
     now,
     public_member,
 )
 
 router = APIRouter(tags=["environments"])
+
+PROMPT_TRANSITIONS = {
+    "starting": {"running", "failed", "interrupted"},
+    "running": {
+        "needs_input",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+    },
+    "needs_input": {"running", "cancelled", "interrupted"},
+}
 
 
 def environment_view(db: Session, environment: LocalEnvironment) -> dict:
@@ -88,6 +112,202 @@ def environment_view(db: Session, environment: LocalEnvironment) -> dict:
         ),
         "last_seen_at": environment.last_seen_at,
     }
+
+
+def apply_heartbeat(
+    db: Session,
+    environment: LocalEnvironment,
+    data: EnvironmentHeartbeatInput,
+) -> None:
+    environment.capabilities = data.capabilities
+    environment.usage_sharing = data.usage_sharing
+    environment.session_remaining = data.session_remaining
+    environment.session_resets_at = data.session_resets_at
+    environment.weekly_remaining = data.weekly_remaining
+    environment.weekly_resets_at = data.weekly_resets_at
+    environment.usage_checked_at = data.usage_checked_at
+    environment.last_seen_at = now()
+    db.add(environment)
+
+
+def socket_environment(token: str) -> UUID | None:
+    with Session(engine) as db:
+        environment = db.exec(
+            select(LocalEnvironment).where(
+                LocalEnvironment.token_hash == digest(token),
+                col(LocalEnvironment.revoked).is_(False),
+            )
+        ).first()
+        return environment.id if environment else None
+
+
+def claim_next_prompt(environment_id: UUID) -> dict | None:
+    with Session(engine) as db:
+        environment = db.get(LocalEnvironment, environment_id)
+        if environment is None or environment.revoked:
+            return None
+        active = db.exec(
+            select(PromptRequest.id).where(
+                PromptRequest.target_member_id == environment.member_id,
+                col(PromptRequest.status).in_(
+                    ["starting", "running", "needs_input"]
+                ),
+            )
+        ).first()
+        if active is not None:
+            environment.last_seen_at = now()
+            db.add(environment)
+            db.commit()
+            return None
+        prompt = db.exec(
+            select(PromptRequest)
+            .where(
+                PromptRequest.target_member_id == environment.member_id,
+                PromptRequest.status == "approved",
+            )
+            .order_by(col(PromptRequest.created_at))
+            .with_for_update(skip_locked=True)
+        ).first()
+        if prompt is None:
+            environment.last_seen_at = now()
+            db.add(environment)
+            db.commit()
+            return None
+        record = session_record(
+            db,
+            prompt.session_id,
+            environment.workspace_id,
+            lock=True,
+        )
+        prompt.status = "starting"
+        prompt.environment_id = environment.id
+        prompt.updated_at = now()
+        environment.last_seen_at = now()
+        db.add(prompt)
+        db.add(environment)
+        append_event(
+            db,
+            record,
+            event_key=f"prompt-{prompt.id}-starting",
+            kind="prompt_status",
+            body=f"{environment.label} accepted the approved prompt.",
+            author_member_id=environment.member_id,
+            data={
+                "prompt_request_id": str(prompt.id),
+                "status": "starting",
+            },
+        )
+        db.commit()
+        return {
+            "type": "prompt",
+            "prompt_request_id": str(prompt.id),
+            "prompt": prompt.prompt,
+            "permission_mode": prompt.permission_mode,
+        }
+
+
+def record_prompt_event(
+    environment_id: UUID,
+    data: EnvironmentPromptEventInput,
+) -> None:
+    with Session(engine) as db:
+        environment = db.get(LocalEnvironment, environment_id)
+        prompt = db.exec(
+            select(PromptRequest)
+            .where(PromptRequest.id == data.prompt_request_id)
+            .with_for_update()
+        ).first()
+        if (
+            environment is None
+            or environment.revoked
+            or prompt is None
+            or prompt.environment_id != environment.id
+            or prompt.target_member_id != environment.member_id
+        ):
+            raise ValueError("Prompt request is unavailable.")
+        if (
+            prompt.status != data.status
+            and data.status not in PROMPT_TRANSITIONS.get(prompt.status, set())
+        ):
+            raise ValueError("Prompt status transition is invalid.")
+        record = session_record(
+            db,
+            prompt.session_id,
+            environment.workspace_id,
+            lock=True,
+        )
+        append_event(
+            db,
+            record,
+            event_key=f"agent-{data.event_key}",
+            kind="agent_message",
+            body=data.body,
+            author_member_id=environment.member_id,
+            data={
+                "prompt_request_id": str(prompt.id),
+                "environment_id": str(environment.id),
+                "status": data.status,
+            },
+        )
+        append_event(
+            db,
+            record,
+            event_key=f"status-{data.event_key}",
+            kind="prompt_status",
+            body=(
+                f"{environment.label} reported "
+                f"{data.status.replace('_', ' ')}."
+            ),
+            author_member_id=environment.member_id,
+            data={
+                "prompt_request_id": str(prompt.id),
+                "status": data.status,
+            },
+        )
+        prompt.status = data.status
+        prompt.updated_at = now()
+        environment.last_seen_at = now()
+        db.add(prompt)
+        db.add(environment)
+        db.commit()
+
+
+def interrupt_environment(environment_id: UUID) -> None:
+    with Session(engine) as db:
+        environment = db.get(LocalEnvironment, environment_id)
+        if environment is None:
+            return
+        prompts = db.exec(
+            select(PromptRequest).where(
+                PromptRequest.environment_id == environment.id,
+                col(PromptRequest.status).in_(
+                    ["starting", "running", "needs_input"]
+                ),
+            )
+        ).all()
+        for prompt in prompts:
+            record = session_record(
+                db,
+                prompt.session_id,
+                environment.workspace_id,
+                lock=True,
+            )
+            prompt.status = "interrupted"
+            prompt.updated_at = now()
+            db.add(prompt)
+            append_event(
+                db,
+                record,
+                event_key=f"disconnect-{uuid4().hex}",
+                kind="prompt_status",
+                body=f"{environment.label} disconnected during execution.",
+                author_member_id=environment.member_id,
+                data={
+                    "prompt_request_id": str(prompt.id),
+                    "status": "interrupted",
+                },
+            )
+        db.commit()
 
 
 @router.post(
@@ -181,15 +401,7 @@ def heartbeat_environment(
     environment: CurrentEnvironment,
     db: Db,
 ):
-    environment.capabilities = data.capabilities
-    environment.usage_sharing = data.usage_sharing
-    environment.session_remaining = data.session_remaining
-    environment.session_resets_at = data.session_resets_at
-    environment.weekly_remaining = data.weekly_remaining
-    environment.weekly_resets_at = data.weekly_resets_at
-    environment.usage_checked_at = data.usage_checked_at
-    environment.last_seen_at = now()
-    db.add(environment)
+    apply_heartbeat(db, environment, data)
     db.commit()
     db.refresh(environment)
     return environment_view(db, environment)
@@ -232,3 +444,76 @@ def revoke_environment(
     environment.revoked = True
     db.add(environment)
     db.commit()
+
+
+@router.websocket("/api/agent-environments/connect")
+async def connect_environment(websocket: WebSocket):
+    scheme, _, token = websocket.headers.get("authorization", "").partition(
+        " "
+    )
+    environment_id = (
+        await asyncio.to_thread(socket_environment, token)
+        if scheme.lower() == "bearer" and 32 <= len(token) <= 128
+        else None
+    )
+    if environment_id is None:
+        await websocket.close(code=4401)
+        return
+    await websocket.accept()
+    try:
+        while True:
+            command = await asyncio.to_thread(
+                claim_next_prompt, environment_id
+            )
+            if command is not None:
+                await websocket.send_json(command)
+            try:
+                message = await asyncio.wait_for(
+                    websocket.receive_json(),
+                    timeout=5,
+                )
+            except TimeoutError:
+                continue
+            if not isinstance(message, dict):
+                await websocket.send_json(
+                    {"type": "error", "detail": "Invalid environment event."}
+                )
+                continue
+            try:
+                if message.get("type") == "heartbeat":
+                    heartbeat = EnvironmentHeartbeatInput.model_validate(
+                        message.get("data", {})
+                    )
+
+                    def save_heartbeat() -> None:
+                        with Session(engine) as db:
+                            environment = db.get(
+                                LocalEnvironment,
+                                environment_id,
+                            )
+                            if environment is None or environment.revoked:
+                                raise ValueError("Environment is unavailable.")
+                            apply_heartbeat(db, environment, heartbeat)
+                            db.commit()
+
+                    await asyncio.to_thread(save_heartbeat)
+                elif message.get("type") == "prompt_event":
+                    event = EnvironmentPromptEventInput.model_validate(
+                        message.get("data", {})
+                    )
+                    await asyncio.to_thread(
+                        record_prompt_event,
+                        environment_id,
+                        event,
+                    )
+                else:
+                    raise ValueError("Unsupported environment event.")
+                await websocket.send_json({"type": "ack"})
+            except (ValidationError, ValueError):
+                await websocket.send_json(
+                    {"type": "error", "detail": "Environment event rejected."}
+                )
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await asyncio.to_thread(interrupt_environment, environment_id)

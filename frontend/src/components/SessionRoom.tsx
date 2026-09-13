@@ -578,6 +578,17 @@ function TimelineEvent({
       </article>
     );
   }
+  if (event.kind === "agent_message") {
+    return (
+      <article className="agent-message">
+        <div>
+          <Bot size={15} />
+          <strong>{event.author?.name || "Codex"}&apos;s Codex</strong>
+        </div>
+        <p>{event.body}</p>
+      </article>
+    );
+  }
   return (
     <article className="timeline-message">
       <Avatar aria-hidden="true">

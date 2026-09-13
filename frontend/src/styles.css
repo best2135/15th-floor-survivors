@@ -1011,6 +1011,26 @@ h1 {
   border-radius: 8px;
   background: var(--background);
 }
+.agent-message {
+  margin: 12px 0 12px 40px;
+  padding: 14px;
+  border-left: 2px solid var(--border);
+}
+.agent-message > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.agent-message strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.agent-message p {
+  margin-top: 7px;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
 .prompt-event-heading,
 .prompt-actions {
   display: flex;

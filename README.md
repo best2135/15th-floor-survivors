@@ -71,7 +71,7 @@ From a session's People panel, choose **Pair my Codex**. On the owning computer,
 run:
 
 ```sh
-uv run python -m backend.environment pair --server https://workspace.example.com --label "My Windows PC"
+uv run python -m backend.environment pair --server https://workspace.example.com --label "My Windows PC" --project "C:\\work\\project"
 ```
 
 Enter the single-use code when prompted. The environment credential is stored
@@ -83,8 +83,17 @@ uv run python -m backend.environment heartbeat --server https://workspace.exampl
 
 Use `--private-usage` to report presence while showing usage as Private. The
 heartbeat sends remaining percentages and reset times only; Codex account IDs,
-plan type, credits, and authentication remain local. Continuous outbound
-connections and prompt execution are the next implementation slice.
+plan type, credits, and authentication remain local. Keep the foreground
+environment connected for approved Prompt-session requests with:
+
+```sh
+uv run python -m backend.environment serve --server https://workspace.example.com
+```
+
+The client opens an authenticated outbound WebSocket, claims only its owner's
+approved requests, runs Codex App Server inside the paired checkout, and shares
+filtered progress and final output. Closing it marks an active request
+Interrupted; it does not release ownership or restart automatically.
 
 ## Codex work sessions
 

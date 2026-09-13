@@ -125,7 +125,8 @@ class SessionEvent(SQLModel, table=True):
         CheckConstraint("sequence > 0"),
         CheckConstraint(
             "kind IN "
-            "('message', 'prompt_request', 'prompt_status', 'idea', 'system')"
+            "('message', 'prompt_request', 'prompt_status', 'agent_message', "
+            "'idea', 'system')"
         ),
         UniqueConstraint("session_id", "sequence"),
         UniqueConstraint("session_id", "event_key"),
@@ -174,6 +175,10 @@ class PromptRequest(SQLModel, table=True):
     prompt: str
     permission_mode: str
     status: str = "waiting_for_owner"
+    environment_id: UUID | None = Field(
+        default=None,
+        foreign_key="localenvironment.id",
+    )
     created_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -181,6 +186,10 @@ class PromptRequest(SQLModel, table=True):
     decided_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    updated_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
     )
 
 
@@ -904,7 +913,12 @@ class SessionEventView(SQLModel):
     sequence: int
     event_key: str
     kind: Literal[
-        "message", "prompt_request", "prompt_status", "idea", "system"
+        "message",
+        "prompt_request",
+        "prompt_status",
+        "agent_message",
+        "idea",
+        "system",
     ]
     author: PublicMember | None
     body: str
@@ -1004,6 +1018,27 @@ class EnvironmentHeartbeatInput(SQLModel):
             )
         ):
             raise ValueError("Private usage reports must omit usage values.")
+        return self
+
+
+class EnvironmentPromptEventInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    event_key: PlanKey
+    prompt_request_id: UUID
+    status: Literal[
+        "running",
+        "needs_input",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+    ]
+    body: Detail
+
+    @model_validator(mode="after")
+    def no_credentials(self) -> Self:
+        if CREDENTIAL_PATTERN.search(self.body):
+            raise ValueError("Agent events must not include credentials.")
         return self
 
 

@@ -33,7 +33,13 @@ export type SessionEvent = {
   id: string;
   sequence: number;
   event_key: string;
-  kind: "message" | "prompt_request" | "prompt_status" | "idea" | "system";
+  kind:
+    | "message"
+    | "prompt_request"
+    | "prompt_status"
+    | "agent_message"
+    | "idea"
+    | "system";
   author: Member | null;
   body: string;
   data: Record<string, unknown>;

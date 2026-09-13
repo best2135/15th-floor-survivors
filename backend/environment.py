@@ -7,16 +7,118 @@ import queue
 import subprocess
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import httpx
 import keyring
 from keyring.errors import KeyringError
+from websockets.sync.client import connect
 
+from backend.app.models import CREDENTIAL_PATTERN
 from backend.connector import server_url
 
 SERVICE = "team-workspace-environment"
+
+
+class CodexAppServer:
+    def __init__(self, timeout: float = 15):
+        self.timeout = timeout
+        self.process = subprocess.Popen(
+            ["codex", "app-server", "--stdio"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+        )
+        self.stdin = self.process.stdin
+        stdout = self.process.stdout
+        if self.stdin is None or stdout is None:
+            self.process.kill()
+            raise RuntimeError("Codex App Server did not open stdio.")
+        self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
+
+        def read_stdout() -> None:
+            for line in stdout:
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(message, dict):
+                    self.messages.put(message)
+
+        threading.Thread(target=read_stdout, daemon=True).start()
+        self.send(
+            {
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "clientInfo": {
+                        "name": "team-workspace",
+                        "title": "Team workspace",
+                        "version": "0.1.0",
+                    },
+                    "capabilities": {"experimentalApi": True},
+                },
+            }
+        )
+        self.response(1)
+        self.send({"method": "initialized"})
+
+    def send(self, payload: dict[str, Any]) -> None:
+        if self.stdin is None:
+            raise RuntimeError("Codex App Server is closed.")
+        self.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
+        self.stdin.flush()
+
+    def next_message(self) -> dict[str, Any]:
+        try:
+            return self.messages.get(timeout=self.timeout)
+        except queue.Empty:
+            raise RuntimeError("Codex App Server did not answer.") from None
+
+    def response(
+        self,
+        request_id: int,
+        method: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if method:
+            self.send(
+                {
+                    "id": request_id,
+                    "method": method,
+                    "params": params or {},
+                }
+            )
+        while True:
+            message = self.next_message()
+            if message.get("id") != request_id:
+                continue
+            if message.get("error"):
+                raise RuntimeError(
+                    f"Codex App Server rejected {method or 'request'}."
+                )
+            result = message.get("result")
+            if not isinstance(result, dict):
+                raise RuntimeError("Codex App Server returned invalid data.")
+            return result
+
+    def close(self) -> None:
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        self.close()
 
 
 def normalize_usage(result: dict[str, Any]) -> dict[str, Any]:
@@ -54,73 +156,80 @@ def normalize_usage(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def codex_usage(timeout: float = 10) -> dict[str, Any]:
-    process = subprocess.Popen(
-        ["codex", "app-server", "--stdio"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        encoding="utf-8",
-    )
-    stdin = process.stdin
-    stdout = process.stdout
-    if stdin is None or stdout is None:
-        process.kill()
-        raise RuntimeError("Codex App Server did not open stdio.")
-    responses: queue.Queue[str] = queue.Queue()
-
-    def read_stdout() -> None:
-        for line in stdout:
-            responses.put(line)
-
-    threading.Thread(target=read_stdout, daemon=True).start()
-
-    def send(payload: dict[str, Any]) -> None:
-        stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
-        stdin.flush()
-
-    def receive(request_id: int) -> dict[str, Any]:
-        while True:
-            try:
-                message = json.loads(responses.get(timeout=timeout))
-            except (queue.Empty, json.JSONDecodeError):
-                raise RuntimeError(
-                    "Codex App Server did not answer."
-                ) from None
-            if message.get("id") != request_id:
-                continue
-            if message.get("error"):
-                raise RuntimeError("Codex App Server rejected usage access.")
-            result = message.get("result")
-            if not isinstance(result, dict):
-                raise RuntimeError("Codex App Server returned invalid usage.")
-            return result
-
-    try:
-        send(
-            {
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "clientInfo": {
-                        "name": "team-workspace",
-                        "title": "Team workspace",
-                        "version": "0.1.0",
-                    },
-                    "capabilities": {"experimentalApi": True},
-                },
-            }
+    with CodexAppServer(timeout) as app_server:
+        return normalize_usage(
+            app_server.response(2, "account/rateLimits/read")
         )
-        receive(1)
-        send({"method": "initialized"})
-        send({"id": 2, "method": "account/rateLimits/read", "params": {}})
-        return normalize_usage(receive(2))
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            process.kill()
+
+
+def safe_shared_text(value: str) -> str:
+    value = value.strip()
+    if CREDENTIAL_PATTERN.search(value):
+        return "Output withheld because it may contain a credential."
+    return value[:1000] or "Codex completed without a text response."
+
+
+def codex_prompt(
+    prompt: str,
+    project: str,
+    permission_mode: str,
+    publish,
+) -> None:
+    sandbox = (
+        "read-only" if permission_mode == "read_only" else "workspace-write"
+    )
+    with CodexAppServer(timeout=60) as app_server:
+        started = app_server.response(
+            2,
+            "thread/start",
+            {
+                "cwd": project,
+                "runtimeWorkspaceRoots": [project],
+                "sandbox": sandbox,
+                "approvalPolicy": "never",
+                "ephemeral": False,
+                "threadSource": "team-workspace",
+            },
+        )
+        thread = started.get("thread")
+        thread_id = thread.get("id") if isinstance(thread, dict) else None
+        if not isinstance(thread_id, str):
+            raise RuntimeError("Codex did not create a provider thread.")
+        app_server.response(
+            3,
+            "turn/start",
+            {
+                "threadId": thread_id,
+                "input": [{"type": "text", "text": prompt}],
+            },
+        )
+        pending = ""
+        while True:
+            message = app_server.next_message()
+            method = message.get("method")
+            params = message.get("params")
+            if method == "item/agentMessage/delta" and isinstance(
+                params, dict
+            ):
+                delta = params.get("delta")
+                if isinstance(delta, str):
+                    pending += delta
+                if "\n" in pending:
+                    publish("running", safe_shared_text(pending))
+                    pending = ""
+            if method != "turn/completed" or not isinstance(params, dict):
+                continue
+            turn = params.get("turn")
+            status = turn.get("status") if isinstance(turn, dict) else None
+            if pending:
+                publish("running", safe_shared_text(pending))
+            if status == "completed":
+                publish("completed", "Codex completed the approved prompt.")
+                return
+            error = turn.get("error") if isinstance(turn, dict) else None
+            detail = error.get("message") if isinstance(error, dict) else None
+            publish("failed", safe_shared_text(str(detail or "Codex failed.")))
+            return
 
 
 def system_platform() -> str:
@@ -132,7 +241,7 @@ def system_platform() -> str:
     raise ValueError("The local environment currently supports Windows only.")
 
 
-def pair(server: str, label: str) -> None:
+def pair(server: str, label: str, project: str) -> None:
     code = input("Pairing code: ").strip()
     environment_id = str(uuid4())
     with httpx.Client(
@@ -159,61 +268,179 @@ def pair(server: str, label: str) -> None:
                 {
                     "environment_id": data["environment_id"],
                     "token": data["token"],
+                    "project": project,
                 }
             ),
         )
     print(f"Paired {label} for {data['member']['name']}.")
 
 
-def heartbeat(server: str, share_usage: bool) -> None:
+def stored_environment(server: str) -> dict[str, str]:
     stored = keyring.get_password(SERVICE, server)
     if not stored:
         raise ValueError("Pair this environment first.")
     try:
         credential = json.loads(stored)
-        token = credential["token"]
+        if not isinstance(credential["token"], str):
+            raise TypeError
     except (json.JSONDecodeError, KeyError, TypeError):
         raise ValueError(
             "The stored environment credential is invalid."
         ) from None
+    return credential
+
+
+def heartbeat_payload(share_usage: bool) -> dict[str, Any]:
     usage = {}
     if share_usage:
         try:
             usage = codex_usage()
         except (OSError, RuntimeError):
             usage = {}
+    return {
+        "capabilities": [
+            "codex_app_server",
+            "usage_limits",
+            "prompt_execution",
+        ],
+        "usage_sharing": share_usage,
+        **usage,
+    }
+
+
+def heartbeat(server: str, share_usage: bool) -> None:
+    credential = stored_environment(server)
     response = httpx.post(
         f"{server}/api/agent-environments/heartbeat",
         timeout=15,
         headers={
-            "Authorization": f"Bearer {token}",
+            "Authorization": f"Bearer {credential['token']}",
             "X-Requested-With": "workspace",
         },
-        json={
-            "capabilities": ["codex_app_server", "usage_limits"],
-            "usage_sharing": share_usage,
-            **usage,
-        },
+        json=heartbeat_payload(share_usage),
     )
     if not response.is_success:
         raise ValueError("The workspace rejected this environment heartbeat.")
     print("Environment presence and usage updated.")
 
 
+def websocket_url(server: str) -> str:
+    parsed = urlsplit(server)
+    return urlunsplit(
+        (
+            "wss" if parsed.scheme == "https" else "ws",
+            parsed.netloc,
+            "/api/agent-environments/connect",
+            "",
+            "",
+        )
+    )
+
+
+def serve(server: str, share_usage: bool) -> None:
+    credential = stored_environment(server)
+    project = credential.get("project")
+    if (
+        not project
+        or not Path(project).is_absolute()
+        or not Path(project).is_dir()
+    ):
+        raise ValueError("Pair again with an available absolute project path.")
+    with connect(
+        websocket_url(server),
+        additional_headers={"Authorization": f"Bearer {credential['token']}"},
+        open_timeout=15,
+    ) as socket:
+        socket.send(
+            json.dumps(
+                {"type": "heartbeat", "data": heartbeat_payload(share_usage)}
+            )
+        )
+        print("Environment connected. Press Ctrl+C to stop.")
+        while True:
+            try:
+                raw = socket.recv(timeout=300)
+            except TimeoutError:
+                socket.send(
+                    json.dumps(
+                        {
+                            "type": "heartbeat",
+                            "data": heartbeat_payload(share_usage),
+                        }
+                    )
+                )
+                continue
+            if not isinstance(raw, str):
+                continue
+            message = json.loads(raw)
+            if message.get("type") != "prompt":
+                continue
+            prompt_id = message.get("prompt_request_id")
+            prompt = message.get("prompt")
+            permission = message.get("permission_mode")
+            if (
+                not isinstance(prompt_id, str)
+                or not isinstance(prompt, str)
+                or permission not in {"read_only", "workspace_write"}
+            ):
+                continue
+
+            def publish(status: str, body: str) -> None:
+                socket.send(
+                    json.dumps(
+                        {
+                            "type": "prompt_event",
+                            "data": {
+                                "event_key": f"run-{uuid4().hex[:16]}",
+                                "prompt_request_id": prompt_id,
+                                "status": status,
+                                "body": body,
+                            },
+                        }
+                    )
+                )
+
+            publish("running", "Codex started the approved prompt.")
+            try:
+                codex_prompt(prompt, project, permission, publish)
+            except (OSError, RuntimeError) as error:
+                publish("failed", safe_shared_text(str(error)))
+            socket.send(
+                json.dumps(
+                    {
+                        "type": "heartbeat",
+                        "data": heartbeat_payload(share_usage),
+                    }
+                )
+            )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["pair", "heartbeat"])
+    parser.add_argument("action", choices=["pair", "heartbeat", "serve"])
     parser.add_argument("--server", required=True, type=server_url)
     parser.add_argument(
         "--label", default=platform.node() or "Codex environment"
     )
     parser.add_argument("--private-usage", action="store_true")
+    parser.add_argument("--project")
     args = parser.parse_args()
     try:
         if args.action == "pair":
-            pair(args.server, args.label)
-        heartbeat(args.server, not args.private_usage)
-    except (ValueError, KeyringError, httpx.HTTPError) as error:
+            if not args.project:
+                raise ValueError(
+                    "Pairing requires --project with an absolute path."
+                )
+            project = str(Path(args.project).expanduser().resolve())
+            if not Path(project).is_dir():
+                raise ValueError("The project path is unavailable.")
+            pair(args.server, args.label, project)
+            heartbeat(args.server, not args.private_usage)
+        elif args.action == "heartbeat":
+            heartbeat(args.server, not args.private_usage)
+        else:
+            serve(args.server, not args.private_usage)
+    except (ValueError, KeyringError, httpx.HTTPError, OSError) as error:
         print(str(error))
         raise SystemExit(1) from None
 
