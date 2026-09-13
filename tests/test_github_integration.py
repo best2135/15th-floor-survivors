@@ -15,8 +15,7 @@ def response(url: str, payload: object, status: int = 200) -> httpx.Response:
 def test_repository_pull_request_and_evidence_shapes(monkeypatch):
     head = "a" * 40
     runs_path = (
-        f"/repos/example/project/commits/{head}/check-runs"
-        "?filter=latest&per_page=100"
+        f"/repos/example/project/actions/runs?head_sha={head}&per_page=100"
     )
     payloads = {
         "/repos/example/project": {
@@ -53,8 +52,9 @@ def test_repository_pull_request_and_evidence_shapes(monkeypatch):
             },
             "base": {"ref": "main", "repo": {"id": 101}},
         },
-        runs_path: {
-            "check_runs": [
+        runs_path: {"workflow_runs": [{"id": 900, "head_sha": head}]},
+        "/repos/example/project/actions/runs/900/jobs?per_page=100": {
+            "jobs": [
                 {
                     "name": "test",
                     "status": "completed",

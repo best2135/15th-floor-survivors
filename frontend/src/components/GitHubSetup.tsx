@@ -178,6 +178,10 @@ export function GitHubSetup({
                 autoComplete="off"
                 required
               />
+              <span className="field-help">
+                Read-only repository permissions: Actions, Administration,
+                Commit statuses, and Pull requests. Metadata is automatic.
+              </span>
             </label>
             <Button type="submit" variant="secondary" disabled={busy}>
               {busy && <Loader2 className="spin" />}Load repository

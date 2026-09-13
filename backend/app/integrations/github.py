@@ -186,42 +186,61 @@ def pull_request_evidence(
     ref = quote(head_sha, safe="")
     runs = get(
         token,
-        f"/repos/{repository}/commits/{ref}/check-runs?filter=latest&per_page=100",
+        f"/repos/{repository}/actions/runs?head_sha={ref}&per_page=100",
     )
     statuses = get(token, f"/repos/{repository}/commits/{ref}/status")
     reviews = get(
         token, f"/repos/{repository}/pulls/{number}/reviews?per_page=100"
     )
-    check_runs = runs.get("check_runs") if isinstance(runs, dict) else None
+    workflow_runs = (
+        runs.get("workflow_runs") if isinstance(runs, dict) else None
+    )
     commit_statuses = (
         statuses.get("statuses") if isinstance(statuses, dict) else None
     )
     if (
-        not isinstance(check_runs, list)
+        not isinstance(workflow_runs, list)
         or not isinstance(commit_statuses, list)
         or not isinstance(reviews, list)
     ):
         raise GitHubAPIError("GitHub returned invalid review evidence.")
-    clean_checks: list[dict[str, str | None]] = []
-    for run in check_runs:
-        if not isinstance(run, dict):
-            raise GitHubAPIError("GitHub returned invalid check data.")
-        clean_checks.append(
-            {
-                "name": required_string(run, "name"),
-                "status": required_string(run, "status"),
-                "conclusion": (
-                    run.get("conclusion")
-                    if isinstance(run.get("conclusion"), str)
-                    else None
-                ),
-                "url": (
-                    run.get("html_url")
-                    if isinstance(run.get("html_url"), str)
-                    else None
-                ),
-            }
+    checks_by_name: dict[str, dict[str, str | None]] = {}
+    for run in workflow_runs:
+        run_id = run.get("id") if isinstance(run, dict) else None
+        if (
+            not isinstance(run_id, int)
+            or required_string(run, "head_sha") != head_sha
+        ):
+            raise GitHubAPIError("GitHub returned invalid workflow data.")
+        jobs = get(
+            token,
+            f"/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100",
         )
+        workflow_jobs = jobs.get("jobs") if isinstance(jobs, dict) else None
+        if not isinstance(workflow_jobs, list):
+            raise GitHubAPIError("GitHub returned invalid workflow data.")
+        for job in workflow_jobs:
+            if not isinstance(job, dict):
+                raise GitHubAPIError("GitHub returned invalid check data.")
+            name = required_string(job, "name")
+            checks_by_name.setdefault(
+                name,
+                {
+                    "name": name,
+                    "status": required_string(job, "status"),
+                    "conclusion": (
+                        job.get("conclusion")
+                        if isinstance(job.get("conclusion"), str)
+                        else None
+                    ),
+                    "url": (
+                        job.get("html_url")
+                        if isinstance(job.get("html_url"), str)
+                        else None
+                    ),
+                },
+            )
+    clean_checks = list(checks_by_name.values())
     for status in commit_statuses:
         if not isinstance(status, dict):
             raise GitHubAPIError("GitHub returned invalid status data.")
