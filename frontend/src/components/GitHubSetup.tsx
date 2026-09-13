@@ -160,6 +160,7 @@ export function GitHubSetup({
             <label>
               Repository
               <Input
+                aria-label="Repository"
                 value={repository}
                 onChange={(event) => setRepository(event.target.value)}
                 placeholder="owner/repository"
@@ -170,6 +171,7 @@ export function GitHubSetup({
             <label>
               Fine-grained token
               <Input
+                aria-label="Fine-grained token"
                 type="password"
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
