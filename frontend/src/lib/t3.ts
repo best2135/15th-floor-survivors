@@ -1,6 +1,7 @@
 export type T3Project = {
   id: string;
   title: string;
+  repository: string | null;
 };
 
 type T3TurnState = "running" | "interrupted" | "completed" | "error";
@@ -64,7 +65,18 @@ function projects(value: unknown): T3Project[] {
     ) {
       throw new Error("T3 returned invalid workspace data.");
     }
-    return { id: item.id, title: item.title };
+    const identity = object(item.repositoryIdentity)
+      ? item.repositoryIdentity
+      : null;
+    const repository =
+      identity &&
+      typeof identity.owner === "string" &&
+      typeof identity.name === "string"
+        ? `${identity.owner}/${identity.name}`.toLowerCase()
+        : identity && typeof identity.canonicalKey === "string"
+          ? identity.canonicalKey.split("/").slice(-2).join("/").toLowerCase()
+          : null;
+    return { id: item.id, title: item.title, repository };
   });
 }
 

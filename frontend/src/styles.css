@@ -1004,6 +1004,14 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+.t3-repository-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+.t3-repository-note strong {
+  color: var(--foreground);
+  font-weight: 550;
+}
 .t3-runnable-prompts {
   display: flex;
   align-items: center;

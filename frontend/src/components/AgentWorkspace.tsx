@@ -1,5 +1,5 @@
 import { ExternalLink, Link2, RefreshCw, TerminalSquare } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,10 @@ type T3PromptStart = {
   prompt: string;
   permission_mode: "read_only" | "workspace_write";
   status: string;
+};
+type GitHubConnection = {
+  connected: boolean;
+  repository: { name: string } | null;
 };
 
 async function eventFragment(value: string) {
@@ -111,6 +115,9 @@ export function AgentWorkspace({
   const [connection, setConnection] = useState<T3Connection | null>(null);
   const [sharedSession, setSharedSession] =
     useState<CollaborationSession | null>(null);
+  const [expectedRepository, setExpectedRepository] = useState<
+    string | null | undefined
+  >(undefined);
   const [token, setToken] = useState("");
   const [selectedThreadId, setSelectedThreadId] = useState(
     initialLink?.threadId || "",
@@ -120,6 +127,18 @@ export function AgentWorkspace({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const interrupting = useRef(new Set<string>());
+  const eligibleThreads = useMemo(
+    () =>
+      (connection?.threads || []).filter((thread) => {
+        if (!expectedRepository) return true;
+        return (
+          connection?.projects.find(
+            (project) => project.id === thread.projectId,
+          )?.repository === expectedRepository
+        );
+      }),
+    [connection, expectedRepository],
+  );
 
   useEffect(() => {
     const next = storedLink(session?.id);
@@ -143,6 +162,18 @@ export function AgentWorkspace({
   }, [session]);
 
   useEffect(() => {
+    api<GitHubConnection>("/github/connection")
+      .then((github) =>
+        setExpectedRepository(
+          github.connected && github.repository
+            ? github.repository.name.toLowerCase()
+            : null,
+        ),
+      )
+      .catch((reason: Error) => setError(reason.message));
+  }, []);
+
+  useEffect(() => {
     const savedToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
     if (!savedToken) {
       setConnection(null);
@@ -155,6 +186,19 @@ export function AgentWorkspace({
         setConnection(null);
       });
   }, [url]);
+
+  useEffect(() => {
+    if (
+      !link ||
+      !connection ||
+      !expectedRepository ||
+      eligibleThreads.some((thread) => thread.id === link.threadId)
+    ) {
+      return;
+    }
+    setFrameUrl(url);
+    setError("The linked T3 thread belongs to another repository.");
+  }, [connection, eligibleThreads, expectedRepository, link, url]);
 
   function connectEnvironment() {
     try {
@@ -202,10 +246,15 @@ export function AgentWorkspace({
   }
 
   function linkSession() {
-    if (!session || !connection || !selectedThreadId) return;
-    const thread = connection.threads.find(
-      (item) => item.id === selectedThreadId,
-    );
+    if (
+      !session ||
+      !connection ||
+      expectedRepository === undefined ||
+      !selectedThreadId
+    ) {
+      return;
+    }
+    const thread = eligibleThreads.find((item) => item.id === selectedThreadId);
     if (!thread) return;
     const next = {
       environmentUrl: url,
@@ -360,7 +409,7 @@ export function AgentWorkspace({
   async function runPrompt(prompt: PromptRequest) {
     if (!connection || !link) return;
     const bridgeToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
-    const thread = connection.threads.find((item) => item.id === link.threadId);
+    const thread = eligibleThreads.find((item) => item.id === link.threadId);
     if (!bridgeToken || !thread) return;
     setBusy(true);
     setError("");
@@ -462,7 +511,11 @@ export function AgentWorkspace({
             <TerminalSquare size={18} />
             <h1>Agent workspace</h1>
             <Badge variant="outline">T3 Code</Badge>
-            {link && <Badge className="status-joined">Session linked</Badge>}
+            {link &&
+              (!connection ||
+                eligibleThreads.some(
+                  (thread) => thread.id === link.threadId,
+                )) && <Badge className="status-joined">Session linked</Badge>}
           </div>
           <p>
             {session
@@ -520,7 +573,7 @@ export function AgentWorkspace({
             </Button>
           </div>
         )}
-        {session && connection && (
+        {session && connection && expectedRepository !== undefined && (
           <div className="t3-session-link">
             <Select
               value={selectedThreadId}
@@ -530,7 +583,7 @@ export function AgentWorkspace({
                 <SelectValue placeholder="Choose a T3 thread" />
               </SelectTrigger>
               <SelectContent>
-                {connection.threads.map((thread) => (
+                {eligibleThreads.map((thread) => (
                   <SelectItem key={thread.id} value={thread.id}>
                     {thread.title} ·{" "}
                     {projectById.get(thread.projectId) || "Project"}
@@ -554,26 +607,42 @@ export function AgentWorkspace({
             >
               <RefreshCw size={15} />
             </Button>
-            {connection.threads.length === 0 && (
+            {eligibleThreads.length === 0 && (
               <span>Create a thread in T3, then refresh.</span>
             )}
           </div>
         )}
-        {session && connection && link && runnablePrompts.length > 0 && (
-          <div className="t3-runnable-prompts">
-            <span>Approved for your Codex</span>
-            {runnablePrompts.map((prompt) => (
-              <Button
-                key={prompt.id}
-                variant="secondary"
-                disabled={busy}
-                onClick={() => runPrompt(prompt)}
-              >
-                Run “{prompt.prompt}”
-              </Button>
-            ))}
-          </div>
+        {session && expectedRepository === null && (
+          <p className="t3-repository-note">
+            Connect GitHub to verify that the linked T3 thread belongs to this
+            project.
+          </p>
         )}
+        {session && expectedRepository && (
+          <p className="t3-repository-note">
+            Showing T3 threads for <strong>{expectedRepository}</strong>.
+          </p>
+        )}
+        {session &&
+          connection &&
+          expectedRepository !== undefined &&
+          link &&
+          eligibleThreads.some((thread) => thread.id === link.threadId) &&
+          runnablePrompts.length > 0 && (
+            <div className="t3-runnable-prompts">
+              <span>Approved for your Codex</span>
+              {runnablePrompts.map((prompt) => (
+                <Button
+                  key={prompt.id}
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => runPrompt(prompt)}
+                >
+                  Run “{prompt.prompt}”
+                </Button>
+              ))}
+            </div>
+          )}
         {error && (
           <p className="agent-workspace-error error" role="alert">
             {error}

@@ -1267,6 +1267,16 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     path: test.info().outputPath("usage-exhausted.png"),
     fullPage: true,
   });
+  await page.route("**/api/github/connection", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        connected: true,
+        repository: { name: "best2135/15th-floor-survivors" },
+        mappings: [],
+      }),
+    });
+  });
   await page.getByRole("button", { name: "Open agent workspace" }).click();
   await expect(
     page.getByRole("heading", { name: "Agent workspace" }),
@@ -1376,8 +1386,36 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
         contentType: "application/json",
         headers: { "Access-Control-Allow-Origin": "*" },
         body: JSON.stringify({
-          projects: [{ id: "project-1", title: "15th-floor" }],
-          threads: [t3Thread()],
+          projects: [
+            {
+              id: "project-1",
+              title: "15th-floor",
+              repositoryIdentity: {
+                owner: "best2135",
+                name: "15th-floor-survivors",
+              },
+            },
+            {
+              id: "project-2",
+              title: "another-repository",
+              repositoryIdentity: {
+                owner: "someone-else",
+                name: "another-repository",
+              },
+            },
+          ],
+          threads: [
+            t3Thread(),
+            {
+              id: "thread-2",
+              projectId: "project-2",
+              title: "Wrong repository",
+              interactionMode: "default",
+              latestTurn: null,
+              checkpoints: [],
+              activities: [],
+            },
+          ],
         }),
       });
     },
@@ -1425,7 +1463,13 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   );
   await page.getByLabel("T3 bridge token").fill("local-only-token");
   await page.getByRole("button", { name: "Link T3 API" }).click();
+  await expect(
+    page.getByText("Showing T3 threads for best2135/15th-floor-survivors."),
+  ).toBeVisible();
   await page.getByRole("combobox", { name: "T3 thread" }).click();
+  await expect(
+    page.getByRole("option", { name: /Wrong repository/ }),
+  ).toHaveCount(0);
   await page
     .getByRole("option", { name: "Frontend cleanup · 15th-floor" })
     .click();
