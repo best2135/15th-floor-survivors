@@ -498,9 +498,11 @@ export function SessionRoom({
             <div className="pair-environment">
               {pairingCode ? (
                 <>
-                  <span>Pairing code</span>
+                  <span>Usage pairing code</span>
                   <code>{pairingCode}</code>
-                  <small>Expires in 10 minutes. Use it on your computer.</small>
+                  <small>
+                    Expires in 10 minutes. Paste it into the usage reporter.
+                  </small>
                 </>
               ) : (
                 <Button
@@ -509,7 +511,7 @@ export function SessionRoom({
                   disabled={busy}
                   onClick={createPairingCode}
                 >
-                  Pair my Codex
+                  Share Codex usage
                 </Button>
               )}
             </div>

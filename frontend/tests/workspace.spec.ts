@@ -1156,8 +1156,10 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   await expect(
     page.getByRole("heading", { name: "Improve onboarding" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Pair my Codex" }).click();
-  await expect(page.getByText("Pairing code", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Share Codex usage" }).click();
+  await expect(
+    page.getByText("Usage pairing code", { exact: true }),
+  ).toBeVisible();
   await page
     .getByLabel("Message or prompt")
     .fill("Let us simplify the first-run experience.");
@@ -1266,6 +1268,18 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   await page.screenshot({
     path: test.info().outputPath("usage-exhausted.png"),
     fullPage: true,
+  });
+  await page.request.post("/api/agent-environments/heartbeat", {
+    headers: {
+      Authorization: `Bearer ${environment.token}`,
+      "X-Requested-With": "workspace",
+    },
+    data: {
+      usage_sharing: true,
+      session_remaining: 50,
+      session_resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+      usage_checked_at: new Date().toISOString(),
+    },
   });
   await page.route("**/api/github/connection", async (route) => {
     await route.fulfill({
@@ -1554,18 +1568,6 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     fullPage: true,
   });
 
-  await page.request.post("/api/agent-environments/heartbeat", {
-    headers: {
-      Authorization: `Bearer ${environment.token}`,
-      "X-Requested-With": "workspace",
-    },
-    data: {
-      usage_sharing: true,
-      session_remaining: 50,
-      session_resets_at: new Date(Date.now() + 3_600_000).toISOString(),
-      usage_checked_at: new Date().toISOString(),
-    },
-  });
   const workspace = await page.request.get("/api/workspace");
   const currentMember = (await workspace.json()).current_member;
   const cancellable = await page.request.post(

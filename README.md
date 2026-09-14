@@ -99,33 +99,31 @@ When T3 pauses for a command or file approval, the shared prompt shows **Needs
 input** and links the owner back to T3's provider-specific approval controls.
 Resolving it there returns the shared prompt to **Running**.
 
-From a session's People panel, choose **Pair my Codex**. On the owning computer,
-run:
+From a Session's People panel, choose **Share Codex usage**. On the owning
+computer, pair the small usage reporter:
 
 ```sh
-uv run python -m backend.environment pair --server https://workspace.example.com --label "My Windows PC" --project "C:\\work\\project"
+uv run python -m backend.usage_reporter pair --server https://workspace.example.com --label "My Windows PC"
 ```
 
-Enter the single-use code when prompted. The environment credential is stored
-in the OS credential store. Refresh normalized presence and Codex usage with:
+Enter the single-use code when prompted. The credential is stored in the OS
+credential store. Send one normalized presence and usage snapshot with:
 
 ```sh
-uv run python -m backend.environment heartbeat --server https://workspace.example.com
+uv run python -m backend.usage_reporter heartbeat --server https://workspace.example.com
 ```
 
 Use `--private-usage` to report presence while showing usage as Private. The
 heartbeat sends remaining percentages and reset times only; Codex account IDs,
-plan type, credits, and authentication remain local. Keep the foreground
-environment connected for approved Prompt-session requests with:
+plan type, credits, and authentication remain local. Keep presence and usage
+fresh every five minutes with:
 
 ```sh
-uv run python -m backend.environment serve --server https://workspace.example.com
+uv run python -m backend.usage_reporter watch --server https://workspace.example.com
 ```
 
-The transitional client opens an authenticated outbound WebSocket, claims only its owner's
-approved requests, runs Codex App Server inside the paired checkout, and shares
-filtered progress and final output. Closing it marks an active request
-Interrupted; it does not release ownership or restart automatically.
+The reporter never receives prompts or touches the repository. T3 owns all
+local agent execution.
 
 ## Codex work sessions
 

@@ -16,6 +16,6 @@ T3 Code's private client-runtime packages are not published independently, and
 copying its full monorepo would replace the team's Python backend and shadcn
 interface with another product's event engine, authentication, component
 system, and release process. Keep T3 behind its running server boundary and
-adapt only intentionally shared events. The existing Python environment client
-is a legacy compatibility path and should be removed after the team completes
-its T3 migration.
+adapt only intentionally shared events. A small Python process reports
+normalized Codex limits until T3 exposes that data through its HTTP boundary;
+it cannot receive prompts or access the repository.

@@ -122,12 +122,12 @@ to the shared service. Absolute local paths and provider credentials stay
 local. Project identity uses the normalized Git remote; each device privately
 maps it to a checkout.
 
-Electron manages the harness while open. An optional visible background mode
+Electron manages the local T3 process and usage reporter while open. An optional visible background mode
 may be added after the foreground Windows flow is verified.
 
 ## Shared output and artifacts
 
-The local harness may publish assistant messages, tool names, permission state,
+The local T3 bridge may publish assistant messages, tool names, permission state,
 safe command summaries, selected bounded output, changed-file metadata, and
 final results. It filters credentials, environment variables, authentication
 responses, credential files, and detected secrets before upload. Hidden model
@@ -153,10 +153,11 @@ source idea and accepted revision. Ideas never synchronize to Linear.
 
 ## Usage and presence
 
-Each local harness reads its own Codex usage snapshot and sends only normalized
-session/weekly remaining percentages, reset times, availability, and freshness.
-Sharing is an explicit opt-in enabled by default for this private team. A
-member may show `Private`; missing data shows `Unknown`.
+Each local usage reporter reads its own Codex usage snapshot and sends only
+normalized session/weekly remaining percentages, reset times, availability,
+and freshness. It cannot receive prompts or access the repository. Sharing is
+an explicit opt-in enabled by default for this private team. A member may show
+`Private`; missing data shows `Unknown`.
 
 Refresh occurs on connection, before and after a run, and no more than every
 five minutes while connected. Data is `Stale` after ten minutes. Below 20%

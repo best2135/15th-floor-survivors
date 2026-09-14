@@ -673,6 +673,7 @@ def start_t3_prompt(
         return t3_start_view(prompt, existing)
     if prompt.status != "approved":
         raise HTTPException(409, "Approve this prompt before T3 starts it.")
+    require_usage_capacity(db, member.id)
     db.exec(
         select(Member).where(Member.id == member.id).with_for_update()
     ).one()
