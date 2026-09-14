@@ -98,6 +98,9 @@ It finishes as `needs_input`, `completed`, `failed`, `cancelled`, or
   alternatives. Write requests name an explicit owner.
 - A disconnected target keeps the request waiting. Reconnection requires owner
   approval; it never executes an old request automatically.
+- A locally linked T3 thread reserves one durable attempt before dispatch. The
+  attempt ID is also the T3 command ID, so retries reconcile instead of running
+  the same approved prompt twice.
 - An interrupted run preserves its provider thread, branch/worktree, last
   committed event, and safe checkpoint metadata. The owner chooses resume,
   retry, clean attempt, or abandon.

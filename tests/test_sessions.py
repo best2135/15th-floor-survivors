@@ -254,6 +254,140 @@ def test_structured_session_rejects_agent_prompts():
     assert response.status_code == 409
 
 
+def test_owner_dispatches_an_approved_prompt_to_t3_once():
+    workspace = setup_coordinator()
+    coordinator = workspace.coordinator
+    alice = join_member(coordinator, "Alice")
+    members = coordinator.get("/api/workspace").json()["members"]
+    member_ids = {member["name"]: member["id"] for member in members}
+    room = coordinator.post(
+        "/api/collaboration-sessions",
+        json={
+            "session_key": "t3-dispatch-room",
+            "title": "T3 dispatch",
+            "workflow": "prompt",
+            "permission_mode": "workspace_write",
+            "participant_ids": [member_ids["Drew"], member_ids["Alice"]],
+        },
+    ).json()
+    prompt = coordinator.post(
+        f"/api/collaboration-sessions/{room['session']['id']}/prompt-requests",
+        json={
+            "request_key": "t3-dispatch-prompt",
+            "target_member_id": member_ids["Alice"],
+            "prompt": "Implement the approved focused change.",
+            "permission_mode": "workspace_write",
+        },
+    ).json()
+    start_url = f"/api/prompt-requests/{prompt['id']}/t3-start"
+    start_payload = {"start_key": "t3-dispatch-attempt"}
+    assert alice.post(start_url, json=start_payload).status_code == 409
+    assert coordinator.post(start_url, json=start_payload).status_code == 404
+    assert (
+        alice.post(f"/api/prompt-requests/{prompt['id']}/approve").status_code
+        == 200
+    )
+    started = alice.post(start_url, json=start_payload)
+    assert started.status_code == 200, started.text
+    assert started.json()["status"] == "starting"
+    assert started.json()["prompt"] == prompt["prompt"]
+    assert alice.post(start_url, json=start_payload).json() == started.json()
+    assert (
+        alice.post(
+            start_url,
+            json={"start_key": "another-t3-attempt"},
+        ).status_code
+        == 409
+    )
+
+    event_url = f"/api/prompt-requests/{prompt['id']}/t3-events"
+    event = {
+        "event_key": "t3-dispatch-running",
+        "prompt_request_id": prompt["id"],
+        "attempt_id": started.json()["attempt_id"],
+        "status": "running",
+        "body": "T3 accepted the approved prompt.",
+    }
+    assert alice.post(event_url, json=event).status_code == 200
+    assert alice.post(event_url, json=event).status_code == 200
+    completed = alice.post(
+        event_url,
+        json={
+            **event,
+            "event_key": "t3-dispatch-completed",
+            "status": "completed",
+            "body": "T3 completed the linked prompt.",
+        },
+    )
+    assert completed.status_code == 200
+    attempt = completed.json()["attempts"][0]
+    assert attempt["backend"] == "t3"
+    assert attempt["environment_id"] is None
+    assert attempt["status"] == "completed"
+    detail = coordinator.get(
+        f"/api/collaboration-sessions/{room['session']['id']}"
+    ).json()
+    assert (
+        len(
+            [
+                item
+                for item in detail["events"]
+                if item["body"] == "T3 accepted the approved prompt."
+            ]
+        )
+        == 1
+    )
+    parallel_prompts = []
+    for suffix in ("one", "two"):
+        created = coordinator.post(
+            f"/api/collaboration-sessions/{room['session']['id']}"
+            "/prompt-requests",
+            json={
+                "request_key": f"parallel-t3-{suffix}",
+                "target_member_id": member_ids["Alice"],
+                "prompt": f"Run parallel candidate {suffix}.",
+                "permission_mode": "workspace_write",
+            },
+        ).json()
+        assert (
+            alice.post(
+                f"/api/prompt-requests/{created['id']}/approve"
+            ).status_code
+            == 200
+        )
+        parallel_prompts.append(created)
+
+    def signed_in_alice():
+        client = TestClient(
+            app,
+            headers={"X-Requested-With": "workspace"},
+        )
+        assert (
+            client.post(
+                "/api/login",
+                json={
+                    "email": "alice@example.com",
+                    "password": "secure password for alice",
+                },
+            ).status_code
+            == 200
+        )
+        return client
+
+    alice_clients = [signed_in_alice(), signed_in_alice()]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(
+                lambda item: item[0].post(
+                    f"/api/prompt-requests/{item[1]['id']}/t3-start",
+                    json={"start_key": f"start-{item[1]['request_key']}"},
+                ),
+                zip(alice_clients, parallel_prompts, strict=True),
+            )
+        )
+    assert sorted(response.status_code for response in responses) == [200, 409]
+
+
 def test_prompt_session_promotes_only_after_requests_settle():
     workspace = setup_coordinator()
     coordinator = workspace.coordinator

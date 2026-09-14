@@ -3,10 +3,17 @@ export type T3Project = {
   title: string;
 };
 
+type T3TurnState = "running" | "interrupted" | "completed" | "error";
+
 export type T3Thread = {
   id: string;
   projectId: string;
   title: string;
+  interactionMode: "default" | "plan";
+  latestTurn: {
+    turnId: string;
+    state: T3TurnState;
+  } | null;
 };
 
 export type T3Snapshot = {
@@ -29,21 +36,55 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function namedRecords(value: unknown, project = false) {
+function projects(value: unknown): T3Project[] {
   if (!Array.isArray(value))
     throw new Error("T3 returned invalid workspace data.");
   return value.map((item) => {
     if (
       !object(item) ||
       typeof item.id !== "string" ||
-      typeof item.title !== "string" ||
-      (!project && typeof item.projectId !== "string")
+      typeof item.title !== "string"
     ) {
       throw new Error("T3 returned invalid workspace data.");
     }
-    return project
-      ? { id: item.id, title: item.title }
-      : { id: item.id, title: item.title, projectId: item.projectId as string };
+    return { id: item.id, title: item.title };
+  });
+}
+
+function threads(value: unknown): T3Thread[] {
+  if (!Array.isArray(value))
+    throw new Error("T3 returned invalid workspace data.");
+  return value.map((item) => {
+    if (
+      !object(item) ||
+      typeof item.id !== "string" ||
+      typeof item.projectId !== "string" ||
+      typeof item.title !== "string" ||
+      !["default", "plan"].includes(String(item.interactionMode))
+    ) {
+      throw new Error("T3 returned invalid workspace data.");
+    }
+    let latestTurn: T3Thread["latestTurn"] = null;
+    if (object(item.latestTurn)) {
+      const state = String(item.latestTurn.state);
+      if (
+        typeof item.latestTurn.turnId !== "string" ||
+        !["running", "interrupted", "completed", "error"].includes(state)
+      ) {
+        throw new Error("T3 returned invalid workspace data.");
+      }
+      latestTurn = {
+        turnId: item.latestTurn.turnId,
+        state: state as T3TurnState,
+      };
+    }
+    return {
+      id: item.id,
+      projectId: item.projectId,
+      title: item.title,
+      interactionMode: item.interactionMode as T3Thread["interactionMode"],
+      latestTurn,
+    };
   });
 }
 
@@ -72,11 +113,68 @@ export async function connectT3(
   }
   return {
     environmentId: descriptor.environmentId,
-    projects: namedRecords(snapshot.projects, true),
-    threads: namedRecords(snapshot.threads) as T3Thread[],
+    projects: projects(snapshot.projects),
+    threads: threads(snapshot.threads),
   };
 }
 
 export function t3ThreadUrl(link: T3ThreadLink) {
   return `${link.environmentUrl}/${encodeURIComponent(link.environmentId)}/${encodeURIComponent(link.threadId)}`;
+}
+
+export async function dispatchT3Prompt(
+  environmentUrl: string,
+  token: string,
+  thread: T3Thread,
+  input: {
+    attemptId: string;
+    prompt: string;
+    permissionMode: "read_only" | "workspace_write";
+  },
+) {
+  const prompt =
+    input.permissionMode === "read_only"
+      ? `Read-only request: do not modify files or repository state.\n\n${input.prompt}`
+      : input.prompt;
+  const response = await fetch(`${environmentUrl}/api/orchestration/dispatch`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      type: "thread.turn.start",
+      commandId: input.attemptId,
+      threadId: thread.id,
+      message: {
+        messageId: input.attemptId,
+        role: "user",
+        text: prompt,
+        attachments: [],
+      },
+      runtimeMode: "approval-required",
+      interactionMode: thread.interactionMode,
+      createdAt: new Date().toISOString(),
+    }),
+  });
+  if (!response.ok) throw new Error("T3 rejected the approved prompt.");
+}
+
+export async function waitForT3Turn(
+  environmentUrl: string,
+  token: string,
+  threadId: string,
+  previousTurnId: string | null,
+) {
+  for (let attempt = 0; attempt < 600; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1000));
+    const connection = await connectT3(environmentUrl, token);
+    const thread = connection.threads.find((item) => item.id === threadId);
+    const turn = thread?.latestTurn;
+    if (!turn || turn.turnId === previousTurnId || turn.state === "running") {
+      continue;
+    }
+    return { connection, state: turn.state };
+  }
+  throw new Error("T3 is still running; reopen this Session to refresh it.");
 }

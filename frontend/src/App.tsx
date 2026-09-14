@@ -264,7 +264,10 @@ export default function App() {
             </p>
           )}
           {page === "agent" ? (
-            <AgentWorkspace session={agentSession} />
+            <AgentWorkspace
+              session={agentSession}
+              currentMemberId={workspace.current_member.id}
+            />
           ) : page === "session" && selectedSessionId ? (
             <SessionRoom
               sessionId={selectedSessionId}

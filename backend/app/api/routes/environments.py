@@ -15,7 +15,11 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import CurrentEnvironment, CurrentMember, Db
-from backend.app.api.routes.sessions import append_event, session_record
+from backend.app.api.routes.sessions import (
+    PROMPT_TRANSITIONS,
+    append_event,
+    session_record,
+)
 from backend.app.core.db import engine
 from backend.app.core.security import (
     decrypt_provider_secret,
@@ -42,24 +46,6 @@ from backend.app.models import (
 )
 
 router = APIRouter(tags=["environments"])
-
-PROMPT_TRANSITIONS = {
-    "starting": {"running", "failed", "interrupted"},
-    "running": {
-        "needs_input",
-        "completed",
-        "failed",
-        "cancelled",
-        "interrupted",
-    },
-    "needs_input": {"running", "cancelled", "interrupted"},
-    "cancellation_requested": {
-        "cancelled",
-        "completed",
-        "failed",
-        "interrupted",
-    },
-}
 
 
 def environment_view(db: Session, environment: LocalEnvironment) -> dict:
@@ -137,6 +123,11 @@ def claim_next_prompt(environment_id: UUID) -> dict | None:
             db.add(environment)
             db.commit()
             return None
+        db.exec(
+            select(Member)
+            .where(Member.id == environment.member_id)
+            .with_for_update()
+        ).one()
         active = db.exec(
             select(PromptRequest.id).where(
                 PromptRequest.target_member_id == environment.member_id,

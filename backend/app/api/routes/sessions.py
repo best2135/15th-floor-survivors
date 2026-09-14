@@ -13,6 +13,7 @@ from backend.app.models import (
     CollaborationSessionCreate,
     CollaborationSessionSummary,
     CollaborationSessionView,
+    EnvironmentPromptEventInput,
     Idea,
     IdeaEdit,
     IdeaInput,
@@ -32,6 +33,8 @@ from backend.app.models import (
     SessionParticipant,
     SessionPromotion,
     SessionPromotionInput,
+    T3PromptStartInput,
+    T3PromptStartView,
     Workspace,
     now,
     public_member,
@@ -43,6 +46,23 @@ SHARED_CHANGE = re.compile(
     r"\b(api|contract|schema|migration|database|dependency|shared type)\b",
     re.IGNORECASE,
 )
+PROMPT_TRANSITIONS = {
+    "starting": {"running", "failed", "interrupted"},
+    "running": {
+        "needs_input",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+    },
+    "needs_input": {"running", "cancelled", "interrupted"},
+    "cancellation_requested": {
+        "cancelled",
+        "completed",
+        "failed",
+        "interrupted",
+    },
+}
 
 
 def session_record(
@@ -614,6 +634,169 @@ def approve_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
 )
 def decline_prompt(prompt_id: UUID, member: CurrentMember, db: Db):
     return prompt_view(db, decide_prompt(db, prompt_id, member, "declined"))
+
+
+def t3_start_view(prompt: PromptRequest, attempt: PromptAttempt) -> dict:
+    return {
+        "prompt_request_id": prompt.id,
+        "attempt_id": attempt.id,
+        "prompt": prompt.prompt,
+        "permission_mode": prompt.permission_mode,
+        "status": attempt.status,
+    }
+
+
+@router.post(
+    "/api/prompt-requests/{prompt_id}/t3-start",
+    response_model=T3PromptStartView,
+)
+def start_t3_prompt(
+    prompt_id: UUID,
+    data: T3PromptStartInput,
+    member: CurrentMember,
+    db: Db,
+):
+    prompt = db.exec(
+        select(PromptRequest)
+        .where(PromptRequest.id == prompt_id)
+        .with_for_update()
+    ).first()
+    if prompt is None or prompt.target_member_id != member.id:
+        raise HTTPException(404, "Prompt request not found for this owner.")
+    existing = db.exec(
+        select(PromptAttempt).where(
+            PromptAttempt.prompt_request_id == prompt.id,
+            PromptAttempt.start_key == data.start_key,
+        )
+    ).first()
+    if existing is not None:
+        return t3_start_view(prompt, existing)
+    if prompt.status != "approved":
+        raise HTTPException(409, "Approve this prompt before T3 starts it.")
+    db.exec(
+        select(Member).where(Member.id == member.id).with_for_update()
+    ).one()
+    active = db.exec(
+        select(PromptRequest.id).where(
+            PromptRequest.target_member_id == member.id,
+            PromptRequest.id != prompt.id,
+            col(PromptRequest.status).in_(
+                [
+                    "starting",
+                    "running",
+                    "needs_input",
+                    "cancellation_requested",
+                ]
+            ),
+        )
+    ).first()
+    if active is not None:
+        raise HTTPException(
+            409,
+            "Finish this member's active request before starting another.",
+        )
+    record = session_record(
+        db,
+        prompt.session_id,
+        member.workspace_id,
+        lock=True,
+    )
+    next_number = db.exec(
+        select(func.max(PromptAttempt.number)).where(
+            PromptAttempt.prompt_request_id == prompt.id
+        )
+    ).one()
+    attempt = PromptAttempt(
+        prompt_request_id=prompt.id,
+        number=(next_number or 0) + 1,
+        backend="t3",
+        start_key=data.start_key,
+    )
+    prompt.status = "starting"
+    prompt.environment_id = None
+    prompt.updated_at = now()
+    db.add(prompt)
+    db.add(attempt)
+    db.flush()
+    append_event(
+        db,
+        record,
+        event_key=f"t3-start-{data.start_key}",
+        kind="prompt_status",
+        body=f"{member.name} routed the approved prompt to linked T3.",
+        author_member_id=member.id,
+        data={
+            "prompt_request_id": str(prompt.id),
+            "attempt_id": str(attempt.id),
+            "status": "starting",
+            "backend": "t3",
+        },
+    )
+    db.commit()
+    db.refresh(attempt)
+    return t3_start_view(prompt, attempt)
+
+
+@router.post(
+    "/api/prompt-requests/{prompt_id}/t3-events",
+    response_model=PromptRequestView,
+)
+def record_t3_prompt_event(
+    prompt_id: UUID,
+    data: EnvironmentPromptEventInput,
+    member: CurrentMember,
+    db: Db,
+):
+    prompt = db.exec(
+        select(PromptRequest)
+        .where(PromptRequest.id == prompt_id)
+        .with_for_update()
+    ).first()
+    attempt = db.get(PromptAttempt, data.attempt_id)
+    if (
+        prompt is None
+        or attempt is None
+        or prompt.id != data.prompt_request_id
+        or attempt.prompt_request_id != prompt.id
+        or prompt.target_member_id != member.id
+        or attempt.backend != "t3"
+    ):
+        raise HTTPException(404, "T3 prompt attempt not found for this owner.")
+    if (
+        prompt.status != data.status
+        and data.status not in PROMPT_TRANSITIONS.get(prompt.status, set())
+    ):
+        raise HTTPException(409, "T3 prompt status transition is invalid.")
+    record = session_record(
+        db,
+        prompt.session_id,
+        member.workspace_id,
+        lock=True,
+    )
+    append_event(
+        db,
+        record,
+        event_key=f"t3-agent-{data.event_key}",
+        kind="agent_message",
+        body=data.body,
+        author_member_id=member.id,
+        data={
+            "prompt_request_id": str(prompt.id),
+            "attempt_id": str(attempt.id),
+            "status": data.status,
+            "backend": "t3",
+        },
+    )
+    prompt.status = data.status
+    prompt.updated_at = now()
+    attempt.status = data.status
+    if data.status in {"completed", "failed", "cancelled", "interrupted"}:
+        attempt.completed_at = now()
+    db.add(prompt)
+    db.add(attempt)
+    db.commit()
+    db.refresh(prompt)
+    return prompt_view(db, prompt)
 
 
 @router.post(

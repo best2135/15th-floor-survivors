@@ -73,7 +73,8 @@ export type PromptRequest = {
   attempts: {
     id: string;
     number: number;
-    environment_id: string;
+    environment_id: string | null;
+    backend: "legacy" | "t3";
     status:
       | "starting"
       | "running"

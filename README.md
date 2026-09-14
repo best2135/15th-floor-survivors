@@ -77,9 +77,7 @@ npx t3@0.0.40 --port 41235
 
 The environment URL is stored in that browser only. T3 owns the private Codex
 threads, terminal, Git, worktrees, checkpoints, diffs, and pull-request tools;
-the FastAPI service cannot read the embedded origin. Shared prompt dispatch and
-approval relay still use the transitional connector below until the T3 RPC
-bridge replaces it.
+the FastAPI service cannot read the embedded origin.
 
 From a shared Session, choose **Open agent workspace**. To list and link that
 Session to one of the member's existing T3 threads, issue a local scoped token
@@ -90,7 +88,12 @@ npx t3@0.0.40 auth session issue --ttl 8h --label "15th Floor" --token-only
 ```
 
 The token is held in browser session storage and the Session-to-thread mapping
-is local to that device. Neither is sent to FastAPI.
+is local to that device. Neither is sent to FastAPI. Once the environment owner
+approves a shared prompt, **Run in T3** reserves one durable attempt, dispatches
+it to the linked thread with T3's approval-required runtime mode, and reflects
+running, completed, interrupted, or failed status in the shared Session. Keep
+Agent workspace open while the run completes so it can project the terminal
+state.
 
 From a session's People panel, choose **Pair my Codex**. On the owning computer,
 run:
@@ -115,7 +118,7 @@ environment connected for approved Prompt-session requests with:
 uv run python -m backend.environment serve --server https://workspace.example.com
 ```
 
-The client opens an authenticated outbound WebSocket, claims only its owner's
+The transitional client opens an authenticated outbound WebSocket, claims only its owner's
 approved requests, runs Codex App Server inside the paired checkout, and shares
 filtered progress and final output. Closing it marks an active request
 Interrupted; it does not release ownership or restart automatically.

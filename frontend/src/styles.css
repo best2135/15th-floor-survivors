@@ -1004,6 +1004,23 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+.t3-runnable-prompts {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.t3-runnable-prompts > span {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.t3-runnable-prompts [data-slot="button"] {
+  min-width: 0;
+  max-width: 520px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .agent-workspace-frame {
   min-height: 0;
   overflow: hidden;
@@ -1519,6 +1536,7 @@ h1 {
   .agent-workspace-connection,
   .t3-api-connect,
   .t3-session-link,
+  .t3-runnable-prompts,
   .session-header-actions {
     flex-wrap: wrap;
   }

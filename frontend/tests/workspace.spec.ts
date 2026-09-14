@@ -1256,7 +1256,6 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     },
   });
   await page.getByRole("button", { name: "Improve onboarding" }).click();
-  await page.getByRole("button", { name: "Readiness summary" }).click();
   await page.getByLabel("Message target").click();
   await page.getByRole("option", { name: "Drew's Codex" }).click();
   await page.getByLabel("Message or prompt").fill("Start another run.");
@@ -1268,7 +1267,6 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     path: test.info().outputPath("usage-exhausted.png"),
     fullPage: true,
   });
-
   await page.getByRole("button", { name: "Open agent workspace" }).click();
   await expect(
     page.getByRole("heading", { name: "Agent workspace" }),
@@ -1284,6 +1282,7 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   await expect(
     page.locator('iframe[title="Local T3 Code agent workspace"]'),
   ).toHaveAttribute("src", "http://localhost:41235");
+  let t3Dispatch: Record<string, unknown> | null = null;
   await page.route(
     "http://localhost:41235/.well-known/t3/environment",
     async (route) => {
@@ -1317,9 +1316,34 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
               id: "thread-1",
               projectId: "project-1",
               title: "Frontend cleanup",
+              interactionMode: "default",
+              latestTurn: t3Dispatch
+                ? { turnId: "turn-2", state: "completed" }
+                : null,
             },
           ],
         }),
+      });
+    },
+  );
+  await page.route(
+    "http://localhost:41235/api/orchestration/dispatch",
+    async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization,content-type",
+          },
+        });
+        return;
+      }
+      t3Dispatch = route.request().postDataJSON();
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ sequence: 42 }),
       });
     },
   );
@@ -1339,8 +1363,46 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   );
   expect(localLinks).toContain("thread-1");
   expect(localLinks).not.toContain("local-only-token");
+  const runInT3 = page.getByRole("button", {
+    name: /Run “Review onboarding and propose the smallest useful improvement/,
+  });
+  await runInT3.click();
+  await expect.poll(() => t3Dispatch).not.toBeNull();
+  expect(t3Dispatch).toMatchObject({
+    type: "thread.turn.start",
+    threadId: "thread-1",
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    message: {
+      role: "user",
+      text: "Review onboarding and propose the smallest useful improvement.",
+      attachments: [],
+    },
+  });
+  await expect(runInT3).toBeHidden();
+  const sessions = await page.request.get("/api/collaboration-sessions");
+  const sourceSession = (await sessions.json()).find(
+    (item: { title: string }) => item.title === "Improve onboarding",
+  );
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/collaboration-sessions/${sourceSession.id}`,
+        );
+        const detail = await response.json();
+        return detail.prompt_requests[0].status;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("completed");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await expect(
+    page.getByText("T3 completed the approved prompt in the linked thread."),
+  ).toBeVisible();
+  await expect(page.getByText("completed", { exact: true })).toBeVisible();
   await page.screenshot({
-    path: test.info().outputPath("linked-agent-workspace.png"),
+    path: test.info().outputPath("t3-dispatched-prompt.png"),
     fullPage: true,
   });
 });

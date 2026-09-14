@@ -11,10 +11,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { CollaborationSessionSummary } from "@/lib/contracts";
+import { api } from "@/lib/api";
+import type {
+  CollaborationSession,
+  CollaborationSessionSummary,
+  PromptRequest,
+} from "@/lib/contracts";
 import {
   connectT3,
+  dispatchT3Prompt,
   t3ThreadUrl,
+  waitForT3Turn,
   type T3Connection,
   type T3ThreadLink,
 } from "@/lib/t3";
@@ -23,6 +30,12 @@ const URL_KEY = "team-workspace:t3-environment-url";
 const LINK_KEY = "team-workspace:t3-thread-links";
 const DEFAULT_URL = "http://localhost:41235";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+type T3PromptStart = {
+  attempt_id: string;
+  prompt: string;
+  permission_mode: "read_only" | "workspace_write";
+  status: string;
+};
 
 function environmentUrl(value: string) {
   const url = new URL(value.trim());
@@ -69,8 +82,10 @@ function saveLink(sessionId: string, link: T3ThreadLink) {
 
 export function AgentWorkspace({
   session,
+  currentMemberId,
 }: {
   session?: CollaborationSessionSummary | null;
+  currentMemberId: string;
 }) {
   const initial = environmentUrl(localStorage.getItem(URL_KEY) || DEFAULT_URL);
   const initialLink = storedLink(session?.id);
@@ -81,6 +96,8 @@ export function AgentWorkspace({
   );
   const [link, setLink] = useState(initialLink);
   const [connection, setConnection] = useState<T3Connection | null>(null);
+  const [sharedSession, setSharedSession] =
+    useState<CollaborationSession | null>(null);
   const [token, setToken] = useState("");
   const [selectedThreadId, setSelectedThreadId] = useState(
     initialLink?.threadId || "",
@@ -96,6 +113,16 @@ export function AgentWorkspace({
     setSelectedThreadId(next?.threadId || "");
     setFrameUrl(next ? t3ThreadUrl(next) : url);
   }, [session?.id, url]);
+
+  useEffect(() => {
+    if (!session) {
+      setSharedSession(null);
+      return;
+    }
+    api<CollaborationSession>(`/collaboration-sessions/${session.id}`)
+      .then(setSharedSession)
+      .catch((reason: Error) => setError(reason.message));
+  }, [session]);
 
   useEffect(() => {
     const savedToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
@@ -175,8 +202,128 @@ export function AgentWorkspace({
     setReload((value) => value + 1);
   }
 
+  async function monitorPrompt(
+    prompt: PromptRequest,
+    attemptId: string,
+    bridgeToken: string,
+    threadId: string,
+    previousTurnId: string | null,
+  ) {
+    try {
+      const result = await waitForT3Turn(
+        url,
+        bridgeToken,
+        threadId,
+        previousTurnId,
+      );
+      const status =
+        result.state === "completed"
+          ? "completed"
+          : result.state === "interrupted"
+            ? "interrupted"
+            : "failed";
+      await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
+        event_key: `t3-${attemptId.slice(0, 12)}-${status}`,
+        prompt_request_id: prompt.id,
+        attempt_id: attemptId,
+        status,
+        body:
+          status === "completed"
+            ? "T3 completed the approved prompt in the linked thread."
+            : status === "interrupted"
+              ? "The linked T3 prompt was interrupted."
+              : "The linked T3 prompt failed.",
+      });
+      setConnection(result.connection);
+      if (session) {
+        setSharedSession(
+          await api<CollaborationSession>(
+            `/collaboration-sessions/${session.id}`,
+          ),
+        );
+      }
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  }
+
+  async function runPrompt(prompt: PromptRequest) {
+    if (!connection || !link) return;
+    const bridgeToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
+    const thread = connection.threads.find((item) => item.id === link.threadId);
+    if (!bridgeToken || !thread) return;
+    setBusy(true);
+    setError("");
+    let dispatched = false;
+    let start: T3PromptStart | null = null;
+    try {
+      const started = await api<T3PromptStart>(
+        `/prompt-requests/${prompt.id}/t3-start`,
+        "POST",
+        {
+          start_key: `t3-${prompt.id.replaceAll("-", "").slice(0, 32)}`,
+        },
+      );
+      start = started;
+      if (!["starting", "running"].includes(started.status)) {
+        throw new Error("This T3 attempt has already stopped.");
+      }
+      await dispatchT3Prompt(url, bridgeToken, thread, {
+        attemptId: started.attempt_id,
+        prompt: started.prompt,
+        permissionMode: started.permission_mode,
+      });
+      dispatched = true;
+      await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
+        event_key: `t3-${started.attempt_id.slice(0, 12)}-running`,
+        prompt_request_id: prompt.id,
+        attempt_id: started.attempt_id,
+        status: "running",
+        body: "T3 accepted the approved prompt in the linked thread.",
+      });
+      void monitorPrompt(
+        prompt,
+        started.attempt_id,
+        bridgeToken,
+        thread.id,
+        thread.latestTurn?.turnId || null,
+      );
+      if (session) {
+        setSharedSession(
+          await api<CollaborationSession>(
+            `/collaboration-sessions/${session.id}`,
+          ),
+        );
+      }
+    } catch (reason) {
+      if (start?.attempt_id && start.status === "starting" && !dispatched) {
+        await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
+          event_key: `t3-${start.attempt_id.slice(0, 12)}-failed`,
+          prompt_request_id: prompt.id,
+          attempt_id: start.attempt_id,
+          status: "failed",
+          body: "T3 could not start the approved prompt.",
+        }).catch(() => undefined);
+      }
+      setError(
+        dispatched
+          ? "T3 is running, but the shared Session has not confirmed it yet. Retry to reconcile."
+          : (reason as Error).message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const projectById = new Map(
     connection?.projects.map((project) => [project.id, project.title]) || [],
+  );
+  const runnablePrompts = (sharedSession?.prompt_requests || []).filter(
+    (prompt) =>
+      prompt.target.id === currentMemberId &&
+      (prompt.status === "approved" ||
+        (prompt.status === "starting" &&
+          prompt.attempts.at(-1)?.backend === "t3")),
   );
 
   return (
@@ -282,6 +429,21 @@ export function AgentWorkspace({
             {connection.threads.length === 0 && (
               <span>Create a thread in T3, then refresh.</span>
             )}
+          </div>
+        )}
+        {session && connection && link && runnablePrompts.length > 0 && (
+          <div className="t3-runnable-prompts">
+            <span>Approved for your Codex</span>
+            {runnablePrompts.map((prompt) => (
+              <Button
+                key={prompt.id}
+                variant="secondary"
+                disabled={busy}
+                onClick={() => runPrompt(prompt)}
+              >
+                Run “{prompt.prompt}”
+              </Button>
+            ))}
           </div>
         )}
         {error && (

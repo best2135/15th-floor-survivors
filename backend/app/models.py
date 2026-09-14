@@ -228,16 +228,29 @@ class PromptAttempt(SQLModel, table=True):
             "('starting', 'running', 'needs_input', 'completed', 'failed', "
             "'cancelled', 'interrupted')"
         ),
+        CheckConstraint("backend IN ('legacy', 't3')"),
+        CheckConstraint(
+            "(backend = 'legacy' AND environment_id IS NOT NULL "
+            "AND start_key IS NULL) OR "
+            "(backend = 't3' AND environment_id IS NULL "
+            "AND start_key IS NOT NULL)"
+        ),
         UniqueConstraint("prompt_request_id", "number"),
+        UniqueConstraint("prompt_request_id", "start_key"),
     )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     prompt_request_id: UUID = Field(
         foreign_key="promptrequest.id",
         index=True,
     )
-    environment_id: UUID = Field(foreign_key="localenvironment.id")
+    environment_id: UUID | None = Field(
+        default=None,
+        foreign_key="localenvironment.id",
+    )
     number: int
     status: str = "starting"
+    backend: str = "legacy"
+    start_key: str | None = None
     started_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -1044,7 +1057,8 @@ class SessionEventView(SQLModel):
 class PromptAttemptView(SQLModel):
     id: UUID
     number: int
-    environment_id: UUID
+    environment_id: UUID | None
+    backend: Literal["legacy", "t3"]
     status: Literal[
         "starting",
         "running",
@@ -1216,6 +1230,27 @@ class EnvironmentPromptEventInput(SQLModel):
         if CREDENTIAL_PATTERN.search(self.body):
             raise ValueError("Agent events must not include credentials.")
         return self
+
+
+class T3PromptStartInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    start_key: PlanKey
+
+
+class T3PromptStartView(SQLModel):
+    prompt_request_id: UUID
+    attempt_id: UUID
+    prompt: str
+    permission_mode: Literal["read_only", "workspace_write"]
+    status: Literal[
+        "starting",
+        "running",
+        "needs_input",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+    ]
 
 
 class EnvironmentPermissionRequestInput(SQLModel):
