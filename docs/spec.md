@@ -94,6 +94,9 @@ It finishes as `needs_input`, `completed`, `failed`, `cancelled`, or
 - Read-only and workspace-write are the only permission modes in version one.
 - Only the environment owner answers Codex permission prompts or directly
   cancels its process. The coordinator may request cancellation.
+- T3 permission waits appear as `needs_input` in the shared Session. The owner
+  opens the linked Agent workspace and uses T3's native approval controls;
+  resolving the request returns the shared attempt to `running`.
 - `@all` is limited to read-only brainstorming, review, estimates, and
   alternatives. Write requests name an explicit owner.
 - A disconnected target keeps the request waiting. Reconnection requires owner

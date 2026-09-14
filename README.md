@@ -95,6 +95,9 @@ running, completed, interrupted, or failed status in the shared Session. Keep
 Agent workspace open while the run completes so it can project the terminal
 state. **Cancel run** opens the linked Agent workspace, interrupts only the T3
 turn recorded for that durable attempt, and reconciles the result.
+When T3 pauses for a command or file approval, the shared prompt shows **Needs
+input** and links the owner back to T3's provider-specific approval controls.
+Resolving it there returns the shared prompt to **Running**.
 
 From a session's People panel, choose **Pair my Codex**. On the owning computer,
 run:

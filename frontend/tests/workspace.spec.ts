@@ -1283,6 +1283,7 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     page.locator('iframe[title="Local T3 Code agent workspace"]'),
   ).toHaveAttribute("src", "http://localhost:41235");
   const t3Commands: Record<string, unknown>[] = [];
+  let firstApprovalResolved = false;
   const t3Thread = () => {
     const starts = t3Commands.filter(
       (command) => command.type === "thread.turn.start",
@@ -1299,26 +1300,50 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
         starts === 0
           ? null
           : starts === 1
-            ? { turnId: "turn-2", state: "completed" }
+            ? {
+                turnId: "turn-2",
+                state: firstApprovalResolved ? "completed" : "running",
+              }
             : {
                 turnId: "turn-3",
                 state: interrupted ? "interrupted" : "running",
               },
-      checkpoints:
-        starts > 0
+      checkpoints: firstApprovalResolved
+        ? [
+            {
+              turnId: "turn-2",
+              checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
+              status: "ready",
+              files: [
+                {
+                  path: "frontend/src/App.tsx",
+                  kind: "modified",
+                  additions: 7,
+                  deletions: 2,
+                },
+              ],
+            },
+          ]
+        : [],
+      activities:
+        starts === 1
           ? [
+              ...(firstApprovalResolved
+                ? [
+                    {
+                      id: "activity-approval-resolved",
+                      kind: "approval.resolved",
+                      payload: { requestId: "approval-request-1" },
+                    },
+                  ]
+                : []),
               {
-                turnId: "turn-2",
-                checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
-                status: "ready",
-                files: [
-                  {
-                    path: "frontend/src/App.tsx",
-                    kind: "modified",
-                    additions: 7,
-                    deletions: 2,
-                  },
-                ],
+                id: "activity-approval-requested",
+                kind: "approval.requested",
+                payload: {
+                  requestId: "approval-request-1",
+                  requestKind: "command",
+                },
               },
             ]
           : [],
@@ -1435,6 +1460,31 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   const sourceSession = (await sessions.json()).find(
     (item: { title: string }) => item.title === "Improve onboarding",
   );
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/collaboration-sessions/${sourceSession.id}`,
+        );
+        const detail = await response.json();
+        return detail.prompt_requests[0].status;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("needs_input");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await expect(page.getByText("needs input", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "T3 is waiting for command approval in the linked Agent workspace.",
+    ),
+  ).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("t3-permission-wait.png"),
+    fullPage: true,
+  });
+  firstApprovalResolved = true;
+  await page.getByRole("button", { name: "Review in Agent workspace" }).click();
   await expect
     .poll(
       async () => {

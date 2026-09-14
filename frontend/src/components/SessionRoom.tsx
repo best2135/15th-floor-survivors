@@ -402,6 +402,7 @@ export function SessionRoom({
               onDecision={decidePrompt}
               onRetry={retryPrompt}
               onCancel={cancelPrompt}
+              onOpenAgent={onOpenAgent}
               onPermission={decidePermission}
             />
           ))}
@@ -785,6 +786,7 @@ function TimelineEvent({
   onDecision,
   onRetry,
   onCancel,
+  onOpenAgent,
   onPermission,
 }: {
   event: SessionEvent;
@@ -795,6 +797,7 @@ function TimelineEvent({
   onDecision: (promptId: string, decision: "approve" | "decline") => void;
   onRetry: (promptId: string) => void;
   onCancel: (promptId: string) => void;
+  onOpenAgent: () => void;
   onPermission: (requestId: string, decision: "approved" | "declined") => void;
 }) {
   if (event.kind === "system" || event.kind === "prompt_status") {
@@ -926,6 +929,15 @@ function TimelineEvent({
                 onClick={() => onRetry(prompt.id)}
               >
                 Retry prompt
+              </Button>
+            </div>
+          )}
+        {prompt.target.id === currentMemberId &&
+          prompt.status === "needs_input" &&
+          latestAttempt?.backend === "t3" && (
+            <div className="prompt-actions">
+              <Button variant="secondary" size="sm" onClick={onOpenAgent}>
+                Review in Agent workspace
               </Button>
             </div>
           )}

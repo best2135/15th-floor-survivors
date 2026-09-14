@@ -15,6 +15,10 @@ export type T3Checkpoint = {
     deletions: number;
   }[];
 };
+export type T3PendingApproval = {
+  requestId: string;
+  requestKind: "command" | "file-read" | "file-change" | "mcp-elicitation";
+};
 
 export type T3Thread = {
   id: string;
@@ -26,6 +30,7 @@ export type T3Thread = {
     state: T3TurnState;
   } | null;
   checkpoints: T3Checkpoint[];
+  pendingApprovals: T3PendingApproval[];
 };
 
 export type T3Snapshot = {
@@ -128,6 +133,38 @@ function threads(value: unknown): T3Thread[] {
           };
         })
       : [];
+    const pendingApprovals = new Map<string, T3PendingApproval>();
+    const closedApprovals = new Set<string>();
+    if (Array.isArray(item.activities)) {
+      for (const activity of item.activities) {
+        if (!object(activity) || !object(activity.payload)) continue;
+        const requestId = activity.payload.requestId;
+        if (typeof requestId !== "string") continue;
+        if (activity.kind === "approval.resolved") {
+          closedApprovals.add(requestId);
+          pendingApprovals.delete(requestId);
+          continue;
+        }
+        if (
+          activity.kind !== "approval.requested" ||
+          closedApprovals.has(requestId)
+        ) {
+          continue;
+        }
+        const requestKind = String(activity.payload.requestKind);
+        if (
+          !["command", "file-read", "file-change", "mcp-elicitation"].includes(
+            requestKind,
+          )
+        ) {
+          continue;
+        }
+        pendingApprovals.set(requestId, {
+          requestId,
+          requestKind: requestKind as T3PendingApproval["requestKind"],
+        });
+      }
+    }
     return {
       id: item.id,
       projectId: item.projectId,
@@ -135,6 +172,7 @@ function threads(value: unknown): T3Thread[] {
       interactionMode: item.interactionMode as T3Thread["interactionMode"],
       latestTurn,
       checkpoints,
+      pendingApprovals: [...pendingApprovals.values()],
     };
   });
 }
@@ -270,11 +308,13 @@ export async function waitForT3TurnEnd(
   token: string,
   threadId: string,
   turnId: string,
+  onThread?: (thread: T3Thread) => void | Promise<void>,
 ) {
   let completedWithoutCheckpoint = 0;
   for (let attempt = 0; attempt < 600; attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 1000));
     const thread = await readT3Thread(environmentUrl, token, threadId);
+    await onThread?.(thread);
     const turn = thread?.latestTurn;
     if (!turn || turn.turnId !== turnId || turn.state === "running") continue;
     const checkpoint = thread.checkpoints.find(

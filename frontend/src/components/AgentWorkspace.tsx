@@ -39,6 +39,17 @@ type T3PromptStart = {
   status: string;
 };
 
+async function eventFragment(value: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value),
+  );
+  return [...new Uint8Array(digest)]
+    .slice(0, 8)
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 function environmentUrl(value: string) {
   const url = new URL(value.trim());
   const loopback = LOOPBACK_HOSTS.has(url.hostname);
@@ -264,11 +275,44 @@ export function AgentWorkspace({
     threadId: string,
     turnId: string,
   ) {
+    let waitingFor: string | null = null;
     try {
       await reportTerminalPrompt(
         prompt,
         attemptId,
-        await waitForT3TurnEnd(url, bridgeToken, threadId, turnId),
+        await waitForT3TurnEnd(
+          url,
+          bridgeToken,
+          threadId,
+          turnId,
+          async (thread) => {
+            const approval = thread.pendingApprovals[0];
+            if (approval?.requestId === waitingFor) return;
+            if (approval) {
+              waitingFor = approval.requestId;
+              await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
+                event_key: `t3-${attemptId.slice(0, 8)}-wait-${await eventFragment(approval.requestId)}`,
+                prompt_request_id: prompt.id,
+                attempt_id: attemptId,
+                status: "needs_input",
+                body: `T3 is waiting for ${approval.requestKind.replaceAll("-", " ")} approval in the linked Agent workspace.`,
+                external_turn_id: turnId,
+              });
+              return;
+            }
+            if (!waitingFor) return;
+            const resolved = waitingFor;
+            waitingFor = null;
+            await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
+              event_key: `t3-${attemptId.slice(0, 8)}-resume-${await eventFragment(resolved)}`,
+              prompt_request_id: prompt.id,
+              attempt_id: attemptId,
+              status: "running",
+              body: "The owner resolved the T3 approval request.",
+              external_turn_id: turnId,
+            });
+          },
+        ),
       );
     } catch (reason) {
       setError((reason as Error).message);

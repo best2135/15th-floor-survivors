@@ -17,5 +17,5 @@ copying its full monorepo would replace the team's Python backend and shadcn
 interface with another product's event engine, authentication, component
 system, and release process. Keep T3 behind its running server boundary and
 adapt only intentionally shared events. The existing Python environment client
-is transitional and should be removed after command approval relay uses the T3
-environment.
+is a legacy compatibility path and should be removed after the team completes
+its T3 migration.
