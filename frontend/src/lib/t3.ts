@@ -169,6 +169,21 @@ export async function connectT3(
   };
 }
 
+export async function readT3Thread(
+  environmentUrl: string,
+  token: string,
+  threadId: string,
+) {
+  const detail = await json(
+    `${environmentUrl}/api/orchestration/threads/${encodeURIComponent(threadId)}`,
+    token,
+  );
+  if (!object(detail)) throw new Error("T3 returned invalid thread data.");
+  const parsed = threads([detail.thread])[0];
+  if (!parsed) throw new Error("T3 did not return the linked thread.");
+  return parsed;
+}
+
 export function t3ThreadUrl(link: T3ThreadLink) {
   return `${link.environmentUrl}/${encodeURIComponent(link.environmentId)}/${encodeURIComponent(link.threadId)}`;
 }
@@ -243,10 +258,9 @@ export async function waitForT3TurnStart(
 ) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 1000));
-    const connection = await connectT3(environmentUrl, token);
-    const thread = connection.threads.find((item) => item.id === threadId);
+    const thread = await readT3Thread(environmentUrl, token, threadId);
     const turn = thread?.latestTurn;
-    if (turn && turn.turnId !== previousTurnId) return { connection, turn };
+    if (turn && turn.turnId !== previousTurnId) return { thread, turn };
   }
   throw new Error("T3 did not expose the dispatched turn.");
 }
@@ -260,8 +274,7 @@ export async function waitForT3TurnEnd(
   let completedWithoutCheckpoint = 0;
   for (let attempt = 0; attempt < 600; attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 1000));
-    const connection = await connectT3(environmentUrl, token);
-    const thread = connection.threads.find((item) => item.id === threadId);
+    const thread = await readT3Thread(environmentUrl, token, threadId);
     const turn = thread?.latestTurn;
     if (!turn || turn.turnId !== turnId || turn.state === "running") continue;
     const checkpoint = thread.checkpoints.find(
@@ -271,7 +284,7 @@ export async function waitForT3TurnEnd(
       completedWithoutCheckpoint += 1;
       if (completedWithoutCheckpoint < 10) continue;
     }
-    return { connection, state: turn.state, checkpoint: checkpoint || null };
+    return { thread, state: turn.state, checkpoint: checkpoint || null };
   }
   throw new Error("T3 has not confirmed the turn outcome yet.");
 }

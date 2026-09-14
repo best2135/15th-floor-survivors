@@ -1283,6 +1283,47 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     page.locator('iframe[title="Local T3 Code agent workspace"]'),
   ).toHaveAttribute("src", "http://localhost:41235");
   const t3Commands: Record<string, unknown>[] = [];
+  const t3Thread = () => {
+    const starts = t3Commands.filter(
+      (command) => command.type === "thread.turn.start",
+    ).length;
+    const interrupted = t3Commands.some(
+      (command) => command.type === "thread.turn.interrupt",
+    );
+    return {
+      id: "thread-1",
+      projectId: "project-1",
+      title: "Frontend cleanup",
+      interactionMode: "default",
+      latestTurn:
+        starts === 0
+          ? null
+          : starts === 1
+            ? { turnId: "turn-2", state: "completed" }
+            : {
+                turnId: "turn-3",
+                state: interrupted ? "interrupted" : "running",
+              },
+      checkpoints:
+        starts > 0
+          ? [
+              {
+                turnId: "turn-2",
+                checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
+                status: "ready",
+                files: [
+                  {
+                    path: "frontend/src/App.tsx",
+                    kind: "modified",
+                    additions: 7,
+                    deletions: 2,
+                  },
+                ],
+              },
+            ]
+          : [],
+    };
+  };
   await page.route(
     "http://localhost:41235/.well-known/t3/environment",
     async (route) => {
@@ -1306,53 +1347,33 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
         });
         return;
       }
-      const starts = t3Commands.filter(
-        (command) => command.type === "thread.turn.start",
-      ).length;
-      const interrupted = t3Commands.some(
-        (command) => command.type === "thread.turn.interrupt",
-      );
       await route.fulfill({
         contentType: "application/json",
         headers: { "Access-Control-Allow-Origin": "*" },
         body: JSON.stringify({
           projects: [{ id: "project-1", title: "15th-floor" }],
-          threads: [
-            {
-              id: "thread-1",
-              projectId: "project-1",
-              title: "Frontend cleanup",
-              interactionMode: "default",
-              latestTurn:
-                starts === 0
-                  ? null
-                  : starts === 1
-                    ? { turnId: "turn-2", state: "completed" }
-                    : {
-                        turnId: "turn-3",
-                        state: interrupted ? "interrupted" : "running",
-                      },
-              checkpoints:
-                starts > 0
-                  ? [
-                      {
-                        turnId: "turn-2",
-                        checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
-                        status: "ready",
-                        files: [
-                          {
-                            path: "frontend/src/App.tsx",
-                            kind: "modified",
-                            additions: 7,
-                            deletions: 2,
-                          },
-                        ],
-                      },
-                    ]
-                  : [],
-            },
-          ],
+          threads: [t3Thread()],
         }),
+      });
+    },
+  );
+  await page.route(
+    "http://localhost:41235/api/orchestration/threads/thread-1",
+    async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization",
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ snapshotSequence: 42, thread: t3Thread() }),
       });
     },
   );

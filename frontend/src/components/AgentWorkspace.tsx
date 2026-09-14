@@ -209,6 +209,19 @@ export function AgentWorkspace({
     setReload((value) => value + 1);
   }
 
+  function updateThread(thread: T3Connection["threads"][number]) {
+    setConnection((current) =>
+      current
+        ? {
+            ...current,
+            threads: current.threads.map((item) =>
+              item.id === thread.id ? thread : item,
+            ),
+          }
+        : current,
+    );
+  }
+
   async function reportTerminalPrompt(
     prompt: PromptRequest,
     attemptId: string,
@@ -234,7 +247,7 @@ export function AgentWorkspace({
       changed_files: result.checkpoint?.files || [],
       checkpoint_ref: result.checkpoint?.checkpointRef || null,
     });
-    setConnection(result.connection);
+    updateThread(result.thread);
     if (session) {
       setSharedSession(
         await api<CollaborationSession>(
@@ -333,7 +346,7 @@ export function AgentWorkspace({
         thread.id,
         thread.latestTurn?.turnId || null,
       );
-      setConnection(provider.connection);
+      updateThread(provider.thread);
       await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
         event_key: `t3-${started.attempt_id.slice(0, 12)}-running`,
         prompt_request_id: prompt.id,
