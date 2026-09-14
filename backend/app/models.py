@@ -256,6 +256,7 @@ class PromptAttempt(SQLModel, table=True):
         sa_column=Column(JSONB, nullable=False),
     )
     checkpoint_ref: str | None = None
+    external_turn_id: str | None = None
     started_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -1066,6 +1067,7 @@ class PromptAttemptView(SQLModel):
     backend: Literal["legacy", "t3"]
     changed_files: list[dict[str, object]]
     checkpoint_ref: str | None
+    external_turn_id: str | None
     status: Literal[
         "starting",
         "running",
@@ -1288,6 +1290,7 @@ class T3PromptEventInput(EnvironmentPromptEventInput):
         max_length=200,
     )
     checkpoint_ref: Detail | None = None
+    external_turn_id: Detail | None = None
 
     @model_validator(mode="after")
     def terminal_evidence(self) -> Self:
@@ -1301,6 +1304,12 @@ class T3PromptEventInput(EnvironmentPromptEventInput):
             raise ValueError(
                 "Checkpoint references must not include credentials."
             )
+        if self.status == "running" and not self.external_turn_id:
+            raise ValueError("Running T3 events require the provider turn ID.")
+        if self.external_turn_id and CREDENTIAL_PATTERN.search(
+            self.external_turn_id
+        ):
+            raise ValueError("Provider turn IDs must not include credentials.")
         return self
 
 

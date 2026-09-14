@@ -1,5 +1,5 @@
 import { ExternalLink, Link2, RefreshCw, TerminalSquare } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,8 +20,10 @@ import type {
 import {
   connectT3,
   dispatchT3Prompt,
+  interruptT3Prompt,
   t3ThreadUrl,
-  waitForT3Turn,
+  waitForT3TurnEnd,
+  waitForT3TurnStart,
   type T3Connection,
   type T3ThreadLink,
 } from "@/lib/t3";
@@ -106,6 +108,7 @@ export function AgentWorkspace({
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const interrupting = useRef(new Set<string>());
 
   useEffect(() => {
     const next = storedLink(session?.id);
@@ -119,9 +122,13 @@ export function AgentWorkspace({
       setSharedSession(null);
       return;
     }
-    api<CollaborationSession>(`/collaboration-sessions/${session.id}`)
-      .then(setSharedSession)
-      .catch((reason: Error) => setError(reason.message));
+    const load = () =>
+      api<CollaborationSession>(`/collaboration-sessions/${session.id}`)
+        .then(setSharedSession)
+        .catch((reason: Error) => setError(reason.message));
+    void load();
+    const timer = window.setInterval(load, 2000);
+    return () => window.clearInterval(timer);
   }, [session]);
 
   useEffect(() => {
@@ -202,49 +209,93 @@ export function AgentWorkspace({
     setReload((value) => value + 1);
   }
 
+  async function reportTerminalPrompt(
+    prompt: PromptRequest,
+    attemptId: string,
+    result: Awaited<ReturnType<typeof waitForT3TurnEnd>>,
+  ) {
+    const status =
+      result.state === "completed"
+        ? "completed"
+        : result.state === "interrupted"
+          ? "interrupted"
+          : "failed";
+    await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
+      event_key: `t3-${attemptId.slice(0, 12)}-${status}`,
+      prompt_request_id: prompt.id,
+      attempt_id: attemptId,
+      status,
+      body:
+        status === "completed"
+          ? "T3 completed the approved prompt in the linked thread."
+          : status === "interrupted"
+            ? "The linked T3 prompt was interrupted."
+            : "The linked T3 prompt failed.",
+      changed_files: result.checkpoint?.files || [],
+      checkpoint_ref: result.checkpoint?.checkpointRef || null,
+    });
+    setConnection(result.connection);
+    if (session) {
+      setSharedSession(
+        await api<CollaborationSession>(
+          `/collaboration-sessions/${session.id}`,
+        ),
+      );
+    }
+  }
+
   async function monitorPrompt(
     prompt: PromptRequest,
     attemptId: string,
     bridgeToken: string,
     threadId: string,
-    previousTurnId: string | null,
+    turnId: string,
   ) {
     try {
-      const result = await waitForT3Turn(
+      await reportTerminalPrompt(
+        prompt,
+        attemptId,
+        await waitForT3TurnEnd(url, bridgeToken, threadId, turnId),
+      );
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  }
+
+  async function deliverCancellation(prompt: PromptRequest) {
+    if (!connection || !link) return;
+    const attempt = prompt.attempts.at(-1);
+    const bridgeToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
+    if (
+      !attempt?.external_turn_id ||
+      attempt.backend !== "t3" ||
+      !bridgeToken ||
+      interrupting.current.has(attempt.id)
+    ) {
+      return;
+    }
+    interrupting.current.add(attempt.id);
+    setError("");
+    try {
+      await interruptT3Prompt(
         url,
         bridgeToken,
-        threadId,
-        previousTurnId,
+        link.threadId,
+        attempt.id,
+        attempt.external_turn_id,
       );
-      const status =
-        result.state === "completed"
-          ? "completed"
-          : result.state === "interrupted"
-            ? "interrupted"
-            : "failed";
-      await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
-        event_key: `t3-${attemptId.slice(0, 12)}-${status}`,
-        prompt_request_id: prompt.id,
-        attempt_id: attemptId,
-        status,
-        body:
-          status === "completed"
-            ? "T3 completed the approved prompt in the linked thread."
-            : status === "interrupted"
-              ? "The linked T3 prompt was interrupted."
-              : "The linked T3 prompt failed.",
-        changed_files: result.checkpoint?.files || [],
-        checkpoint_ref: result.checkpoint?.checkpointRef || null,
-      });
-      setConnection(result.connection);
-      if (session) {
-        setSharedSession(
-          await api<CollaborationSession>(
-            `/collaboration-sessions/${session.id}`,
-          ),
-        );
-      }
+      await reportTerminalPrompt(
+        prompt,
+        attempt.id,
+        await waitForT3TurnEnd(
+          url,
+          bridgeToken,
+          link.threadId,
+          attempt.external_turn_id,
+        ),
+      );
     } catch (reason) {
+      interrupting.current.delete(attempt.id);
       setError((reason as Error).message);
     }
   }
@@ -276,19 +327,27 @@ export function AgentWorkspace({
         permissionMode: started.permission_mode,
       });
       dispatched = true;
+      const provider = await waitForT3TurnStart(
+        url,
+        bridgeToken,
+        thread.id,
+        thread.latestTurn?.turnId || null,
+      );
+      setConnection(provider.connection);
       await api(`/prompt-requests/${prompt.id}/t3-events`, "POST", {
         event_key: `t3-${started.attempt_id.slice(0, 12)}-running`,
         prompt_request_id: prompt.id,
         attempt_id: started.attempt_id,
         status: "running",
         body: "T3 accepted the approved prompt in the linked thread.",
+        external_turn_id: provider.turn.turnId,
       });
       void monitorPrompt(
         prompt,
         started.attempt_id,
         bridgeToken,
         thread.id,
-        thread.latestTurn?.turnId || null,
+        provider.turn.turnId,
       );
       if (session) {
         setSharedSession(
@@ -327,6 +386,16 @@ export function AgentWorkspace({
         (prompt.status === "starting" &&
           prompt.attempts.at(-1)?.backend === "t3")),
   );
+  const cancellation = (sharedSession?.prompt_requests || []).find(
+    (prompt) =>
+      prompt.target.id === currentMemberId &&
+      prompt.status === "cancellation_requested" &&
+      prompt.attempts.at(-1)?.backend === "t3",
+  );
+
+  useEffect(() => {
+    if (cancellation) void deliverCancellation(cancellation);
+  }, [cancellation, connection, link]);
 
   return (
     <div className="agent-workspace-page">

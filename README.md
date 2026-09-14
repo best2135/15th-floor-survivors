@@ -93,7 +93,8 @@ approves a shared prompt, **Run in T3** reserves one durable attempt, dispatches
 it to the linked thread with T3's approval-required runtime mode, and reflects
 running, completed, interrupted, or failed status in the shared Session. Keep
 Agent workspace open while the run completes so it can project the terminal
-state.
+state. **Cancel run** opens the linked Agent workspace, interrupts only the T3
+turn recorded for that durable attempt, and reconciles the result.
 
 From a session's People panel, choose **Pair my Codex**. On the owning computer,
 run:

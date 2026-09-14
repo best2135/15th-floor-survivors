@@ -767,6 +767,12 @@ def record_t3_prompt_event(
         and data.status not in PROMPT_TRANSITIONS.get(prompt.status, set())
     ):
         raise HTTPException(409, "T3 prompt status transition is invalid.")
+    if (
+        attempt.external_turn_id
+        and data.external_turn_id
+        and attempt.external_turn_id != data.external_turn_id
+    ):
+        raise HTTPException(409, "This attempt belongs to another T3 turn.")
     record = session_record(
         db,
         prompt.session_id,
@@ -789,11 +795,14 @@ def record_t3_prompt_event(
                 item.model_dump() for item in data.changed_files
             ],
             "checkpoint_ref": data.checkpoint_ref,
+            "external_turn_id": data.external_turn_id,
         },
     )
     prompt.status = data.status
     prompt.updated_at = now()
     attempt.status = data.status
+    if data.external_turn_id:
+        attempt.external_turn_id = data.external_turn_id
     if data.status in {"completed", "failed", "cancelled", "interrupted"}:
         attempt.completed_at = now()
         attempt.changed_files = [

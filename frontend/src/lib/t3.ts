@@ -173,6 +173,22 @@ export function t3ThreadUrl(link: T3ThreadLink) {
   return `${link.environmentUrl}/${encodeURIComponent(link.environmentId)}/${encodeURIComponent(link.threadId)}`;
 }
 
+async function dispatchT3Command(
+  environmentUrl: string,
+  token: string,
+  command: Record<string, unknown>,
+) {
+  const response = await fetch(`${environmentUrl}/api/orchestration/dispatch`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(command),
+  });
+  if (!response.ok) throw new Error("T3 rejected the requested action.");
+}
+
 export async function dispatchT3Prompt(
   environmentUrl: string,
   token: string,
@@ -187,35 +203,59 @@ export async function dispatchT3Prompt(
     input.permissionMode === "read_only"
       ? `Read-only request: do not modify files or repository state.\n\n${input.prompt}`
       : input.prompt;
-  const response = await fetch(`${environmentUrl}/api/orchestration/dispatch`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
+  await dispatchT3Command(environmentUrl, token, {
+    type: "thread.turn.start",
+    commandId: input.attemptId,
+    threadId: thread.id,
+    message: {
+      messageId: input.attemptId,
+      role: "user",
+      text: prompt,
+      attachments: [],
     },
-    body: JSON.stringify({
-      type: "thread.turn.start",
-      commandId: input.attemptId,
-      threadId: thread.id,
-      message: {
-        messageId: input.attemptId,
-        role: "user",
-        text: prompt,
-        attachments: [],
-      },
-      runtimeMode: "approval-required",
-      interactionMode: thread.interactionMode,
-      createdAt: new Date().toISOString(),
-    }),
+    runtimeMode: "approval-required",
+    interactionMode: thread.interactionMode,
+    createdAt: new Date().toISOString(),
   });
-  if (!response.ok) throw new Error("T3 rejected the approved prompt.");
 }
 
-export async function waitForT3Turn(
+export async function interruptT3Prompt(
+  environmentUrl: string,
+  token: string,
+  threadId: string,
+  attemptId: string,
+  turnId: string | undefined,
+) {
+  await dispatchT3Command(environmentUrl, token, {
+    type: "thread.turn.interrupt",
+    commandId: `cancel-${attemptId}`,
+    threadId,
+    ...(turnId ? { turnId } : {}),
+    createdAt: new Date().toISOString(),
+  });
+}
+
+export async function waitForT3TurnStart(
   environmentUrl: string,
   token: string,
   threadId: string,
   previousTurnId: string | null,
+) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1000));
+    const connection = await connectT3(environmentUrl, token);
+    const thread = connection.threads.find((item) => item.id === threadId);
+    const turn = thread?.latestTurn;
+    if (turn && turn.turnId !== previousTurnId) return { connection, turn };
+  }
+  throw new Error("T3 did not expose the dispatched turn.");
+}
+
+export async function waitForT3TurnEnd(
+  environmentUrl: string,
+  token: string,
+  threadId: string,
+  turnId: string,
 ) {
   let completedWithoutCheckpoint = 0;
   for (let attempt = 0; attempt < 600; attempt += 1) {
@@ -223,9 +263,7 @@ export async function waitForT3Turn(
     const connection = await connectT3(environmentUrl, token);
     const thread = connection.threads.find((item) => item.id === threadId);
     const turn = thread?.latestTurn;
-    if (!turn || turn.turnId === previousTurnId || turn.state === "running") {
-      continue;
-    }
+    if (!turn || turn.turnId !== turnId || turn.state === "running") continue;
     const checkpoint = thread.checkpoints.find(
       (item) => item.turnId === turn.turnId && item.status === "ready",
     );
@@ -235,5 +273,5 @@ export async function waitForT3Turn(
     }
     return { connection, state: turn.state, checkpoint: checkpoint || null };
   }
-  throw new Error("T3 is still running; reopen this Session to refresh it.");
+  throw new Error("T3 has not confirmed the turn outcome yet.");
 }

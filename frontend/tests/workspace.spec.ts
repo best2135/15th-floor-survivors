@@ -1282,7 +1282,7 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   await expect(
     page.locator('iframe[title="Local T3 Code agent workspace"]'),
   ).toHaveAttribute("src", "http://localhost:41235");
-  let t3Dispatch: Record<string, unknown> | null = null;
+  const t3Commands: Record<string, unknown>[] = [];
   await page.route(
     "http://localhost:41235/.well-known/t3/environment",
     async (route) => {
@@ -1306,6 +1306,12 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
         });
         return;
       }
+      const starts = t3Commands.filter(
+        (command) => command.type === "thread.turn.start",
+      ).length;
+      const interrupted = t3Commands.some(
+        (command) => command.type === "thread.turn.interrupt",
+      );
       await route.fulfill({
         contentType: "application/json",
         headers: { "Access-Control-Allow-Origin": "*" },
@@ -1317,26 +1323,33 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
               projectId: "project-1",
               title: "Frontend cleanup",
               interactionMode: "default",
-              latestTurn: t3Dispatch
-                ? { turnId: "turn-2", state: "completed" }
-                : null,
-              checkpoints: t3Dispatch
-                ? [
-                    {
-                      turnId: "turn-2",
-                      checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
-                      status: "ready",
-                      files: [
-                        {
-                          path: "frontend/src/App.tsx",
-                          kind: "modified",
-                          additions: 7,
-                          deletions: 2,
-                        },
-                      ],
-                    },
-                  ]
-                : [],
+              latestTurn:
+                starts === 0
+                  ? null
+                  : starts === 1
+                    ? { turnId: "turn-2", state: "completed" }
+                    : {
+                        turnId: "turn-3",
+                        state: interrupted ? "interrupted" : "running",
+                      },
+              checkpoints:
+                starts > 0
+                  ? [
+                      {
+                        turnId: "turn-2",
+                        checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
+                        status: "ready",
+                        files: [
+                          {
+                            path: "frontend/src/App.tsx",
+                            kind: "modified",
+                            additions: 7,
+                            deletions: 2,
+                          },
+                        ],
+                      },
+                    ]
+                  : [],
             },
           ],
         }),
@@ -1356,7 +1369,7 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
         });
         return;
       }
-      t3Dispatch = route.request().postDataJSON();
+      t3Commands.push(route.request().postDataJSON());
       await route.fulfill({
         contentType: "application/json",
         headers: { "Access-Control-Allow-Origin": "*" },
@@ -1384,8 +1397,8 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     name: /Run “Review onboarding and propose the smallest useful improvement/,
   });
   await runInT3.click();
-  await expect.poll(() => t3Dispatch).not.toBeNull();
-  expect(t3Dispatch).toMatchObject({
+  await expect.poll(() => t3Commands.length).toBe(1);
+  expect(t3Commands[0]).toMatchObject({
     type: "thread.turn.start",
     threadId: "thread-1",
     runtimeMode: "approval-required",
@@ -1423,6 +1436,85 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   await expect(page.getByText("+7 −2")).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath("t3-dispatched-prompt.png"),
+    fullPage: true,
+  });
+
+  await page.request.post("/api/agent-environments/heartbeat", {
+    headers: {
+      Authorization: `Bearer ${environment.token}`,
+      "X-Requested-With": "workspace",
+    },
+    data: {
+      usage_sharing: true,
+      session_remaining: 50,
+      session_resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+      usage_checked_at: new Date().toISOString(),
+    },
+  });
+  const workspace = await page.request.get("/api/workspace");
+  const currentMember = (await workspace.json()).current_member;
+  const cancellable = await page.request.post(
+    `/api/collaboration-sessions/${sourceSession.id}/prompt-requests`,
+    {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        request_key: "cancel-linked-t3",
+        target_member_id: currentMember.id,
+        prompt: "Inspect the cancellation path.",
+        permission_mode: "read_only",
+      },
+    },
+  );
+  const cancellablePrompt = await cancellable.json();
+  await page.request.post(
+    `/api/prompt-requests/${cancellablePrompt.id}/approve`,
+    { headers: { "X-Requested-With": "workspace" } },
+  );
+  await page.getByRole("button", { name: "Open agent workspace" }).click();
+  await page
+    .getByRole("button", { name: /Run “Inspect the cancellation path/ })
+    .click();
+  await expect.poll(() => t3Commands.length).toBe(2);
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `/api/collaboration-sessions/${sourceSession.id}`,
+      );
+      const detail = await response.json();
+      return detail.prompt_requests.find(
+        (prompt: { id: string }) => prompt.id === cancellablePrompt.id,
+      ).status;
+    })
+    .toBe("running");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await page.getByRole("button", { name: "Cancel run" }).click();
+  await expect.poll(() => t3Commands.length).toBe(3);
+  expect(t3Commands[2]).toMatchObject({
+    type: "thread.turn.interrupt",
+    threadId: "thread-1",
+    turnId: "turn-3",
+  });
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/collaboration-sessions/${sourceSession.id}`,
+        );
+        const detail = await response.json();
+        return detail.prompt_requests.find(
+          (prompt: { id: string }) => prompt.id === cancellablePrompt.id,
+        ).status;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("interrupted");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await expect(page.getByText("interrupted", { exact: true })).toBeVisible();
+  await page
+    .getByText("Inspect the cancellation path.", { exact: true })
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: test.info().outputPath("t3-cancelled-prompt.png"),
     fullPage: true,
   });
 });

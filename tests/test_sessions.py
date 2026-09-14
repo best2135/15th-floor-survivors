@@ -307,6 +307,7 @@ def test_owner_dispatches_an_approved_prompt_to_t3_once():
         "attempt_id": started.json()["attempt_id"],
         "status": "running",
         "body": "T3 accepted the approved prompt.",
+        "external_turn_id": "t3-turn-1",
     }
     assert alice.post(event_url, json=event).status_code == 200
     assert alice.post(event_url, json=event).status_code == 200
@@ -352,6 +353,7 @@ def test_owner_dispatches_an_approved_prompt_to_t3_once():
     assert attempt["backend"] == "t3"
     assert attempt["environment_id"] is None
     assert attempt["status"] == "completed"
+    assert attempt["external_turn_id"] == "t3-turn-1"
     assert attempt["checkpoint_ref"] == ("refs/t3/checkpoints/thread-1/turn/1")
     assert attempt["changed_files"] == [
         {
@@ -423,6 +425,41 @@ def test_owner_dispatches_an_approved_prompt_to_t3_once():
             )
         )
     assert sorted(response.status_code for response in responses) == [200, 409]
+    winner = next(
+        response for response in responses if response.status_code == 200
+    )
+    winner_data = winner.json()
+    winner_prompt_id = winner_data["prompt_request_id"]
+    assert (
+        alice.post(
+            f"/api/prompt-requests/{winner_prompt_id}/t3-events",
+            json={
+                "event_key": "parallel-t3-running",
+                "prompt_request_id": winner_prompt_id,
+                "attempt_id": winner_data["attempt_id"],
+                "status": "running",
+                "body": "The winning T3 prompt is running.",
+                "external_turn_id": "parallel-t3-turn",
+            },
+        ).status_code
+        == 200
+    )
+    cancelled = alice.post(f"/api/prompt-requests/{winner_prompt_id}/cancel")
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancellation_requested"
+    interrupted = alice.post(
+        f"/api/prompt-requests/{winner_prompt_id}/t3-events",
+        json={
+            "event_key": "parallel-t3-interrupted",
+            "prompt_request_id": winner_prompt_id,
+            "attempt_id": winner_data["attempt_id"],
+            "status": "interrupted",
+            "body": "The linked T3 prompt was interrupted.",
+            "external_turn_id": "parallel-t3-turn",
+        },
+    )
+    assert interrupted.status_code == 200
+    assert interrupted.json()["status"] == "interrupted"
 
 
 def test_prompt_session_promotes_only_after_requests_settle():

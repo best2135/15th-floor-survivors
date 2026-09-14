@@ -82,6 +82,7 @@ export type PromptRequest = {
       deletions: number;
     }[];
     checkpoint_ref: string | null;
+    external_turn_id: string | null;
     status:
       | "starting"
       | "running"

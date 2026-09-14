@@ -193,11 +193,14 @@ export function SessionRoom({
   }
 
   async function cancelPrompt(promptId: string) {
+    const prompt = detail?.prompt_requests.find((item) => item.id === promptId);
+    const t3Attempt = prompt?.attempts.at(-1)?.backend === "t3";
     setBusy(true);
     setError("");
     try {
       await api(`/prompt-requests/${promptId}/cancel`, "POST", {});
-      await load();
+      if (t3Attempt) onOpenAgent();
+      else await load();
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -852,6 +855,10 @@ function TimelineEvent({
   }
   if (event.kind === "prompt_request" && prompt) {
     const latestAttempt = prompt.attempts.at(-1);
+    const bindingT3Turn =
+      prompt.status === "starting" &&
+      latestAttempt?.backend === "t3" &&
+      !latestAttempt.external_turn_id;
     const canDecide =
       prompt.target.id === currentMemberId &&
       prompt.status === "waiting_for_owner";
@@ -934,12 +941,18 @@ function TimelineEvent({
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={busy || prompt.status === "cancellation_requested"}
+                disabled={
+                  busy ||
+                  bindingT3Turn ||
+                  prompt.status === "cancellation_requested"
+                }
                 onClick={() => onCancel(prompt.id)}
               >
-                {prompt.status === "cancellation_requested"
-                  ? "Cancelling…"
-                  : "Cancel run"}
+                {bindingT3Turn
+                  ? "Starting in T3…"
+                  : prompt.status === "cancellation_requested"
+                    ? "Cancelling…"
+                    : "Cancel run"}
               </Button>
             </div>
           )}
