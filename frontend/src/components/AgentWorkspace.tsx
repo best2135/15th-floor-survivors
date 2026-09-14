@@ -233,6 +233,8 @@ export function AgentWorkspace({
             : status === "interrupted"
               ? "The linked T3 prompt was interrupted."
               : "The linked T3 prompt failed.",
+        changed_files: result.checkpoint?.files || [],
+        checkpoint_ref: result.checkpoint?.checkpointRef || null,
       });
       setConnection(result.connection);
       if (session) {

@@ -1209,6 +1209,31 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+.prompt-change-evidence {
+  display: grid;
+  gap: 5px;
+  margin-top: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.prompt-change-evidence > strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+.prompt-change-evidence > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.prompt-change-evidence code {
+  overflow: hidden;
+  color: var(--foreground);
+  text-overflow: ellipsis;
+}
 .prompt-actions {
   justify-content: flex-end;
   margin-top: 12px;

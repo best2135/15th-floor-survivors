@@ -75,6 +75,13 @@ export type PromptRequest = {
     number: number;
     environment_id: string | null;
     backend: "legacy" | "t3";
+    changed_files: {
+      path: string;
+      kind: string;
+      additions: number;
+      deletions: number;
+    }[];
+    checkpoint_ref: string | null;
     status:
       | "starting"
       | "running"

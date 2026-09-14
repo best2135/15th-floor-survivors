@@ -310,6 +310,25 @@ def test_owner_dispatches_an_approved_prompt_to_t3_once():
     }
     assert alice.post(event_url, json=event).status_code == 200
     assert alice.post(event_url, json=event).status_code == 200
+    assert (
+        alice.post(
+            event_url,
+            json={
+                **event,
+                "event_key": "unsafe-t3-evidence",
+                "status": "completed",
+                "changed_files": [
+                    {
+                        "path": "C:\\Users\\Alice\\secret.txt",
+                        "kind": "modified",
+                        "additions": 1,
+                        "deletions": 0,
+                    }
+                ],
+            },
+        ).status_code
+        == 422
+    )
     completed = alice.post(
         event_url,
         json={
@@ -317,6 +336,15 @@ def test_owner_dispatches_an_approved_prompt_to_t3_once():
             "event_key": "t3-dispatch-completed",
             "status": "completed",
             "body": "T3 completed the linked prompt.",
+            "checkpoint_ref": "refs/t3/checkpoints/thread-1/turn/1",
+            "changed_files": [
+                {
+                    "path": "frontend/src/App.tsx",
+                    "kind": "modified",
+                    "additions": 8,
+                    "deletions": 3,
+                }
+            ],
         },
     )
     assert completed.status_code == 200
@@ -324,6 +352,15 @@ def test_owner_dispatches_an_approved_prompt_to_t3_once():
     assert attempt["backend"] == "t3"
     assert attempt["environment_id"] is None
     assert attempt["status"] == "completed"
+    assert attempt["checkpoint_ref"] == ("refs/t3/checkpoints/thread-1/turn/1")
+    assert attempt["changed_files"] == [
+        {
+            "path": "frontend/src/App.tsx",
+            "kind": "modified",
+            "additions": 8,
+            "deletions": 3,
+        }
+    ]
     detail = coordinator.get(
         f"/api/collaboration-sessions/{room['session']['id']}"
     ).json()

@@ -1320,6 +1320,23 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
               latestTurn: t3Dispatch
                 ? { turnId: "turn-2", state: "completed" }
                 : null,
+              checkpoints: t3Dispatch
+                ? [
+                    {
+                      turnId: "turn-2",
+                      checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
+                      status: "ready",
+                      files: [
+                        {
+                          path: "frontend/src/App.tsx",
+                          kind: "modified",
+                          additions: 7,
+                          deletions: 2,
+                        },
+                      ],
+                    },
+                  ]
+                : [],
             },
           ],
         }),
@@ -1401,6 +1418,9 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     page.getByText("T3 completed the approved prompt in the linked thread."),
   ).toBeVisible();
   await expect(page.getByText("completed", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 changed file")).toBeVisible();
+  await expect(page.getByText("frontend/src/App.tsx")).toBeVisible();
+  await expect(page.getByText("+7 −2")).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath("t3-dispatched-prompt.png"),
     fullPage: true,

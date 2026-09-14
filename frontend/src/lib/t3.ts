@@ -4,6 +4,17 @@ export type T3Project = {
 };
 
 type T3TurnState = "running" | "interrupted" | "completed" | "error";
+export type T3Checkpoint = {
+  turnId: string;
+  checkpointRef: string;
+  status: "ready" | "missing" | "error";
+  files: {
+    path: string;
+    kind: string;
+    additions: number;
+    deletions: number;
+  }[];
+};
 
 export type T3Thread = {
   id: string;
@@ -14,6 +25,7 @@ export type T3Thread = {
     turnId: string;
     state: T3TurnState;
   } | null;
+  checkpoints: T3Checkpoint[];
 };
 
 export type T3Snapshot = {
@@ -78,12 +90,51 @@ function threads(value: unknown): T3Thread[] {
         state: state as T3TurnState,
       };
     }
+    const checkpoints = Array.isArray(item.checkpoints)
+      ? item.checkpoints.map((checkpoint) => {
+          if (
+            !object(checkpoint) ||
+            typeof checkpoint.turnId !== "string" ||
+            typeof checkpoint.checkpointRef !== "string" ||
+            !["ready", "missing", "error"].includes(
+              String(checkpoint.status),
+            ) ||
+            !Array.isArray(checkpoint.files)
+          ) {
+            throw new Error("T3 returned invalid checkpoint data.");
+          }
+          const files = checkpoint.files.map((file) => {
+            if (
+              !object(file) ||
+              typeof file.path !== "string" ||
+              typeof file.kind !== "string" ||
+              typeof file.additions !== "number" ||
+              typeof file.deletions !== "number"
+            ) {
+              throw new Error("T3 returned invalid checkpoint data.");
+            }
+            return {
+              path: file.path,
+              kind: file.kind,
+              additions: file.additions,
+              deletions: file.deletions,
+            };
+          });
+          return {
+            turnId: checkpoint.turnId,
+            checkpointRef: checkpoint.checkpointRef,
+            status: checkpoint.status as T3Checkpoint["status"],
+            files,
+          };
+        })
+      : [];
     return {
       id: item.id,
       projectId: item.projectId,
       title: item.title,
       interactionMode: item.interactionMode as T3Thread["interactionMode"],
       latestTurn,
+      checkpoints,
     };
   });
 }
@@ -166,6 +217,7 @@ export async function waitForT3Turn(
   threadId: string,
   previousTurnId: string | null,
 ) {
+  let completedWithoutCheckpoint = 0;
   for (let attempt = 0; attempt < 600; attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 1000));
     const connection = await connectT3(environmentUrl, token);
@@ -174,7 +226,14 @@ export async function waitForT3Turn(
     if (!turn || turn.turnId === previousTurnId || turn.state === "running") {
       continue;
     }
-    return { connection, state: turn.state };
+    const checkpoint = thread.checkpoints.find(
+      (item) => item.turnId === turn.turnId && item.status === "ready",
+    );
+    if (turn.state === "completed" && !checkpoint) {
+      completedWithoutCheckpoint += 1;
+      if (completedWithoutCheckpoint < 10) continue;
+    }
+    return { connection, state: turn.state, checkpoint: checkpoint || null };
   }
   throw new Error("T3 is still running; reopen this Session to refresh it.");
 }

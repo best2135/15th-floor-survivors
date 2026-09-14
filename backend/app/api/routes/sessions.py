@@ -13,7 +13,6 @@ from backend.app.models import (
     CollaborationSessionCreate,
     CollaborationSessionSummary,
     CollaborationSessionView,
-    EnvironmentPromptEventInput,
     Idea,
     IdeaEdit,
     IdeaInput,
@@ -33,6 +32,7 @@ from backend.app.models import (
     SessionParticipant,
     SessionPromotion,
     SessionPromotionInput,
+    T3PromptEventInput,
     T3PromptStartInput,
     T3PromptStartView,
     Workspace,
@@ -743,7 +743,7 @@ def start_t3_prompt(
 )
 def record_t3_prompt_event(
     prompt_id: UUID,
-    data: EnvironmentPromptEventInput,
+    data: T3PromptEventInput,
     member: CurrentMember,
     db: Db,
 ):
@@ -785,6 +785,10 @@ def record_t3_prompt_event(
             "attempt_id": str(attempt.id),
             "status": data.status,
             "backend": "t3",
+            "changed_files": [
+                item.model_dump() for item in data.changed_files
+            ],
+            "checkpoint_ref": data.checkpoint_ref,
         },
     )
     prompt.status = data.status
@@ -792,6 +796,10 @@ def record_t3_prompt_event(
     attempt.status = data.status
     if data.status in {"completed", "failed", "cancelled", "interrupted"}:
         attempt.completed_at = now()
+        attempt.changed_files = [
+            item.model_dump() for item in data.changed_files
+        ]
+        attempt.checkpoint_ref = data.checkpoint_ref
     db.add(prompt)
     db.add(attempt)
     db.commit()

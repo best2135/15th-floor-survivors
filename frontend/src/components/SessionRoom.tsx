@@ -851,6 +851,7 @@ function TimelineEvent({
     );
   }
   if (event.kind === "prompt_request" && prompt) {
+    const latestAttempt = prompt.attempts.at(-1);
     const canDecide =
       prompt.target.id === currentMemberId &&
       prompt.status === "waiting_for_owner";
@@ -873,6 +874,22 @@ function TimelineEvent({
           {prompt.attempts.length > 0 &&
             ` · ${prompt.attempts.length} ${prompt.attempts.length === 1 ? "attempt" : "attempts"}`}
         </span>
+        {latestAttempt && latestAttempt.changed_files.length > 0 && (
+          <div className="prompt-change-evidence">
+            <strong>
+              {latestAttempt.changed_files.length} changed{" "}
+              {latestAttempt.changed_files.length === 1 ? "file" : "files"}
+            </strong>
+            {latestAttempt.changed_files.map((file) => (
+              <div key={file.path}>
+                <code>{file.path}</code>
+                <span>
+                  +{file.additions} −{file.deletions}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         {canDecide && (
           <div className="prompt-actions">
             <Button

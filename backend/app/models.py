@@ -251,6 +251,11 @@ class PromptAttempt(SQLModel, table=True):
     status: str = "starting"
     backend: str = "legacy"
     start_key: str | None = None
+    changed_files: list[dict[str, object]] = Field(
+        default_factory=list,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    checkpoint_ref: str | None = None
     started_at: datetime = Field(
         default_factory=now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -1059,6 +1064,8 @@ class PromptAttemptView(SQLModel):
     number: int
     environment_id: UUID | None
     backend: Literal["legacy", "t3"]
+    changed_files: list[dict[str, object]]
+    checkpoint_ref: str | None
     status: Literal[
         "starting",
         "running",
@@ -1251,6 +1258,50 @@ class T3PromptStartView(SQLModel):
         "cancelled",
         "interrupted",
     ]
+
+
+class T3ChangedFile(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    path: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=500),
+    ]
+    kind: Name
+    additions: int = Field(ge=0)
+    deletions: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def safe_relative_path(self) -> Self:
+        if (
+            self.path.startswith(("/", "\\"))
+            or re.match(r"^[A-Za-z]:[\\/]", self.path)
+            or ".." in self.path.replace("\\", "/").split("/")
+            or CREDENTIAL_PATTERN.search(self.path)
+        ):
+            raise ValueError("Changed files must use safe repository paths.")
+        return self
+
+
+class T3PromptEventInput(EnvironmentPromptEventInput):
+    changed_files: list[T3ChangedFile] = Field(
+        default_factory=list,
+        max_length=200,
+    )
+    checkpoint_ref: Detail | None = None
+
+    @model_validator(mode="after")
+    def terminal_evidence(self) -> Self:
+        if self.status in {"running", "needs_input"} and (
+            self.changed_files or self.checkpoint_ref
+        ):
+            raise ValueError("Checkpoint evidence requires a stopped attempt.")
+        if self.checkpoint_ref and CREDENTIAL_PATTERN.search(
+            self.checkpoint_ref
+        ):
+            raise ValueError(
+                "Checkpoint references must not include credentials."
+            )
+        return self
 
 
 class EnvironmentPermissionRequestInput(SQLModel):
