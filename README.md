@@ -34,6 +34,7 @@ npm test
 npm run test:electron
 npm run pack:win
 npm run verify:package
+npm run test:packaged
 ```
 
 The assisted per-user installer is written to `desktop/release`. Development

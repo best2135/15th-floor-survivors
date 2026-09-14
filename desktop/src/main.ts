@@ -5,6 +5,8 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  net,
+  protocol,
   session,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -32,9 +34,25 @@ interface SetupState {
 }
 
 const assetsDirectory = fileURLToPath(new URL("../assets/", import.meta.url));
-const setupPath = path.join(assetsDirectory, "setup.html");
-const setupUrl = pathToFileURL(setupPath).href;
+const setupUrl = "app://setup/";
 const preloadPath = fileURLToPath(new URL("./preload.cjs", import.meta.url));
+const setupAssets = new Map([
+  ["/", "setup.html"],
+  ["/setup.html", "setup.html"],
+  ["/setup.css", "setup.css"],
+  ["/setup.js", "setup.js"],
+]);
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "app",
+    privileges: {
+      secure: true,
+      standard: true,
+      supportFetchAPI: true,
+    },
+  },
+]);
 
 let configStore: WorkspaceConfigStore;
 let setupWindow: BrowserWindow | null = null;
@@ -77,6 +95,7 @@ if (!hasSingleInstanceLock) {
 async function startApplication(): Promise<void> {
   const development = !app.isPackaged;
   configStore = new WorkspaceConfigStore(app.getPath("userData"), development);
+  registerSetupProtocol();
   denyRendererPermissions();
   registerSetupHandlers();
 
@@ -104,6 +123,17 @@ async function startApplication(): Promise<void> {
     return;
   }
   openWorkspace(savedOrigin);
+}
+
+function registerSetupProtocol(): void {
+  protocol.handle("app", (request) => {
+    const url = new URL(request.url);
+    const asset = setupAssets.get(url.pathname);
+    if (request.method !== "GET" || url.host !== "setup" || !asset) {
+      return new Response("Not found", { status: 404 });
+    }
+    return net.fetch(pathToFileURL(path.join(assetsDirectory, asset)).href);
+  });
 }
 
 function denyRendererPermissions(): void {
@@ -184,7 +214,7 @@ function openSetup(mode: SetupMode, message: string): void {
       event.preventDefault();
     }
   });
-  void window.loadFile(setupPath);
+  void window.loadURL(setupUrl);
 }
 
 function openWorkspace(origin: string): void {

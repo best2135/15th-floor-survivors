@@ -27,13 +27,16 @@ npm run typecheck
 npm test
 npm run test:electron
 npm run pack:win
+npm run verify:package
+npm run test:packaged
 Get-FileHash .\release\15th-Floor-*-Setup.exe -Algorithm SHA256
 ```
 
 Record every command's exit code, the installer filename, SHA-256 digest, and
-the GitHub Actions run URL. The automated Electron test covers first-run setup,
+the GitHub Actions run URL. The automated Electron tests cover first-run setup,
 the hosted page, restart persistence, recovery after a main-frame network
-failure, and absence of the setup bridge in remote content.
+failure, absence of the setup bridge in remote content, and setup rendering
+from the hardened packaged executable.
 
 ## Install and exercise the shared interface
 

@@ -12,10 +12,11 @@
   "scripts": {
     "build": "node scripts/remove-build-output.mjs dist && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
-    "lint": "prettier --check \"src/**/*.{ts,cts}\" \"test/**/*.ts\" \"e2e/**/*.ts\" \"assets/**/*.{html,css,js}\" \"scripts/**/*.mjs\" \"*.{ts,json}\"",
+    "lint": "prettier --check \"src/**/*.{ts,cts}\" \"test/**/*.ts\" \"e2e/**/*.ts\" \"packaged/**/*.ts\" \"assets/**/*.{html,css,js}\" \"scripts/**/*.mjs\" \"*.{ts,json}\"",
     "test:build": "node scripts/remove-build-output.mjs .test-dist && tsc -p tsconfig.test.json",
     "test": "npm run test:build && cd .test-dist && node --test",
     "test:electron": "npm run build && playwright test",
+    "test:packaged": "playwright test --config playwright.packaged.config.ts",
     "verify:package": "node scripts/verify-package.mjs",
     "start": "npm run build && electron .",
     "pack:dir": "npm run build && electron-builder --dir --win --x64",

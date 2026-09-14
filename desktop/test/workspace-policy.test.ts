@@ -68,15 +68,12 @@ test("only actionable main-frame failures open recovery", () => {
 });
 
 test("setup IPC accepts only the bundled setup document", () => {
-  const setupUrl = "file:///C:/app/assets/setup.html";
+  const setupUrl = "app://setup/";
 
   assert.equal(isTrustedSetupSender(setupUrl, setupUrl), true);
   assert.equal(
     isTrustedSetupSender("https://workspace.example.com", setupUrl),
     false,
   );
-  assert.equal(
-    isTrustedSetupSender("file:///C:/app/assets/other.html", setupUrl),
-    false,
-  );
+  assert.equal(isTrustedSetupSender("app://setup/other.html", setupUrl), false);
 });

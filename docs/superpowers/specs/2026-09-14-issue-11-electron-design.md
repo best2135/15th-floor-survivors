@@ -39,10 +39,12 @@ to the origin. Loopback `http:` origins are accepted only in development so a
 local workspace can be tested without TLS.
 
 If the configuration is absent or invalid, Electron opens a small local setup
-window. The setup renderer can call only a narrow, context-isolated preload API
-to submit a URL or quit. The main process validates and persists the URL before
-opening the workspace. The setup window and workspace window are separate so
-remote content never inherits the setup IPC bridge.
+window from a restricted `app://setup/` protocol. The handler serves only the
+three bundled setup assets and keeps Electron's extra `file:` privileges
+disabled. The setup renderer can call only a narrow, context-isolated preload
+API to submit a URL or quit. The main process validates and persists the URL
+before opening the workspace. The setup window and workspace window are
+separate so remote content never inherits the setup IPC bridge.
 
 After configuration, Electron opens the remote workspace window. Successful
 configuration survives application restart. A command-line development URL may
@@ -111,6 +113,7 @@ desktop session:
 - Workspace navigation and popup policy decisions.
 - Security-relevant `BrowserWindow` options.
 - Main-frame versus subframe load-failure handling.
+- Setup rendering from the actual hardened packaged executable.
 - Compilation and Windows packaging.
 
 The Windows verification guide records exact steps and an evidence table for:

@@ -72,6 +72,7 @@ jobs:
       - run: npm run test:electron
       - run: npm run pack:win
       - run: npm run verify:package
+      - run: npm run test:packaged
       - uses: actions/upload-artifact@v4
         with:
           name: 15th-floor-windows-installer
