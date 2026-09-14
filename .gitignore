@@ -9,3 +9,9 @@ frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 frontend/*.tsbuildinfo
+desktop/node_modules/
+desktop/dist/
+desktop/.test-dist/
+desktop/release/
+desktop/test-results/
+desktop/playwright-report/

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>15th Floor setup</title>
+    <link rel="stylesheet" href="./setup.css" />
+  </head>
+  <body>
+    <main class="card" aria-labelledby="title">
+      <div class="mark" aria-hidden="true">15</div>
+      <p class="product-name">15th Floor</p>
+      <h1 id="title">Connect your workspace</h1>
+      <p id="message" class="message">
+        Enter the address supplied by your workspace coordinator.
+      </p>
+
+      <form id="workspace-form">
+        <label for="workspace-url">Workspace URL</label>
+        <input
+          id="workspace-url"
+          name="workspace-url"
+          type="url"
+          inputmode="url"
+          autocomplete="url"
+          placeholder="https://workspace.example.com"
+          required
+        />
+        <p id="error" class="error" role="alert" aria-live="polite"></p>
+        <button id="connect" class="primary" type="submit">Connect</button>
+      </form>
+
+      <div id="recovery-actions" class="actions" hidden>
+        <button id="retry" class="primary" type="button">Retry</button>
+        <button id="change-url" type="button">Change workspace URL</button>
+      </div>
+      <button id="quit" class="quiet" type="button">Quit</button>
+    </main>
+    <script src="./setup.js"></script>
+  </body>
+</html>

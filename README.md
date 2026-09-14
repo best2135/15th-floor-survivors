@@ -16,9 +16,45 @@ Install Python 3.12+, uv, Node 22.12+, and Docker Compose. Run commands from the
 6. In another terminal: `cd frontend`, `npm ci`, then `npm run dev`.
 7. Open http://localhost:5173. Create the workspace using your setup key, name, email, and a password of at least 12 characters.
 
+## Windows desktop application
+
+The Electron application is a thin shell around the same hosted React
+workspace used in the browser. It does not contain a second backend or a
+desktop-only copy of the coordination rules. On first launch, enter the HTTPS
+workspace origin supplied by the coordinator, such as
+`https://workspace.example.com`.
+
+Build and test it on Windows with Node 22.12 or later:
+
+```powershell
+cd desktop
+npm ci
+npm run typecheck
+npm test
+npm run test:electron
+npm run pack:win
+npm run verify:package
+```
+
+The assisted per-user installer is written to `desktop/release`. Development
+builds are unsigned and may show a Windows reputation warning. A signing
+identity is required before distributing a trusted production installer.
+
+For local development, start the browser application and API first, then run:
+
+```powershell
+cd desktop
+npm start -- --workspace-url=http://127.0.0.1:5173
+```
+
+Only loopback HTTP is accepted in development. Packaged builds require HTTPS.
+See [the Windows verification guide](docs/windows-electron-verification.md) for
+installation, restart, browser parity, Windows Credential Manager, and Codex
+CLI/Desktop checks.
+
 The coordinator can invite two teammates. Copy each single-use link and share it privately with its intended recipient. Links expire after 48 hours; revoke an invitation to free its reserved seat. No email is sent automatically. `SETUP_KEY` only initializes an empty database and can be removed after setup. Retain `PROVIDER_ENCRYPTION_KEY` while provider credentials are stored. Ordinary sign-in uses email and password.
 
-Local links point to localhost and are for same-machine development. For teammates on separate computers, deploy the shared web/API service under HTTPS with an accessible URL, configure explicit origins, and set `SECURE_COOKIES=true`. Prefer a same-origin reverse proxy for `/api`; development PostgreSQL credentials are not for deployment. Keep the API and frontend on the same site for strict session cookies. Hosted deployment and Windows Electron packaging are later slices.
+Local links point to localhost and are for same-machine development. For teammates on separate computers, deploy the shared web/API service under HTTPS with an accessible URL, configure explicit origins, and set `SECURE_COOKIES=true`. Prefer a same-origin reverse proxy for `/api`; development PostgreSQL credentials are not for deployment. Keep the API and frontend on the same site for strict session cookies. Hosted deployment remains a separate operational slice. This repository now includes Windows Electron packaging, while real hosted-service and multi-client release evidence must still be collected on the team's Windows computers.
 
 ## Verification
 
