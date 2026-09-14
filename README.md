@@ -1,7 +1,8 @@
 # Team workspace
 
-Private coordination for a three-person team using Linear, GitHub, and
-member-owned Codex work sessions.
+Private collaborative Codex workspace for a three-person team using local
+agent environments, shared Prompt sessions, Structured delivery, Linear, and
+GitHub.
 
 ## Run locally
 
@@ -58,6 +59,71 @@ Passwords use Argon2 through pwdlib. Opaque sessions are stored hashed in Postgr
 Self-service password recovery and a managed identity provider are not implemented. Workspace operators must arrange recovery before production use; do not expose a password-reset endpoint without a verified recovery channel. Expired auth records can be removed operationally; automated retention is deferred for this three-person slice.
 
 Read [AGENTS.md](AGENTS.md) for repository rules, [the spec](docs/spec.md) for scope, and [the auth decision](docs/adr/0004-private-workspace-authentication.md) for trade-offs.
+
+## Collaborative sessions
+
+Use **New session** to choose Prompt session or Structured delivery, execution
+intent, and participants. Prompt sessions provide the shared timeline, explicit
+owner-targeted Codex requests, and internal ideas. Ideas remain inside the
+workspace and never publish directly to Linear.
+
+Open **Agent workspace** to use the member's local T3 Code environment inside
+the team application. Start the pinned runtime on that computer, complete T3's
+local pairing flow, and enter its base URL in the Agent workspace header:
+
+```sh
+npx t3@0.0.40 --port 41235
+```
+
+The environment URL is stored in that browser only. T3 owns the private Codex
+threads, terminal, Git, worktrees, checkpoints, diffs, and pull-request tools;
+the FastAPI service cannot read the embedded origin.
+
+From a shared Session, choose **Open agent workspace**. To list and link that
+Session to one of the member's existing T3 threads, issue a local scoped token
+and paste it into the bridge field:
+
+```sh
+npx t3@0.0.40 auth session issue --ttl 8h --label "15th Floor" --token-only
+```
+
+The token is held in browser session storage and the Session-to-thread mapping
+is local to that device. Neither is sent to FastAPI. Once the environment owner
+approves a shared prompt, **Run in T3** reserves one durable attempt, dispatches
+it to the linked thread with T3's approval-required runtime mode, and reflects
+running, completed, interrupted, or failed status in the shared Session. Keep
+Agent workspace open while the run completes so it can project the terminal
+state. **Cancel run** opens the linked Agent workspace, interrupts only the T3
+turn recorded for that durable attempt, and reconciles the result.
+When T3 pauses for a command or file approval, the shared prompt shows **Needs
+input** and links the owner back to T3's provider-specific approval controls.
+Resolving it there returns the shared prompt to **Running**.
+
+From a Session's People panel, choose **Share Codex usage**. On the owning
+computer, pair the small usage reporter:
+
+```sh
+uv run python -m backend.usage_reporter pair --server https://workspace.example.com --label "My Windows PC"
+```
+
+Enter the single-use code when prompted. The credential is stored in the OS
+credential store. Send one normalized presence and usage snapshot with:
+
+```sh
+uv run python -m backend.usage_reporter heartbeat --server https://workspace.example.com
+```
+
+Use `--private-usage` to report presence while showing usage as Private. The
+heartbeat sends remaining percentages and reset times only; Codex account IDs,
+plan type, credits, and authentication remain local. Keep presence and usage
+fresh every five minutes with:
+
+```sh
+uv run python -m backend.usage_reporter watch --server https://workspace.example.com
+```
+
+The reporter never receives prompts or touches the repository. T3 owns all
+local agent execution.
 
 ## Codex work sessions
 
