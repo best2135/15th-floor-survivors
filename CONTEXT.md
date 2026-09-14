@@ -1,4 +1,4 @@
-# Agent team coordination
+# Collaborative Codex workspace
 
 Shared language for coordinating a three-person team and its coding agents.
 
@@ -34,3 +34,21 @@ The shared list of unresolved matters requiring human judgment to move work forw
 
 **Work session**:
 A member-started interaction with their primary agent that can retrieve and claim approved work. Starting a session does not transfer control of the agent's conversation to the coordination app.
+
+**Prompt session**:
+A shared room for discussion, internal ideas, owner-approved Codex requests, and lightweight delivery without a formal plan.
+
+**Structured delivery**:
+A shared session using approved tasks, Linear synchronization, dependencies, context revisions, and GitHub evidence.
+
+**Local environment**:
+A member-owned computer running Codex App Server against a private checkout. It owns provider credentials, files, Git, terminals, and permission decisions.
+
+**Prompt request**:
+An explicit request targeting one member's local agent. The environment owner approves its final prompt, model, permission mode, and worktree before execution.
+
+**Shared event**:
+A server-ordered human message, approval, normalized agent update, idea change, or workflow event intentionally visible to the team.
+
+**Idea**:
+An internal project proposal that may become a Prompt session or Structured delivery. Ideas never publish directly to Linear.

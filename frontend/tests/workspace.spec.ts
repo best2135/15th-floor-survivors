@@ -1122,3 +1122,470 @@ test("review handoff shows GitHub evidence and policy violations", async ({
     fullPage: true,
   });
 });
+
+test("team creates a prompt session with chat, approvals, and ideas", async ({
+  page,
+}) => {
+  const setup = await page.request.post("/api/setup", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      setup_key: "browser-test-setup-key-with-32-characters",
+      workspace_name: "15th Floor",
+      name: "Drew",
+      email: "drew@example.com",
+      password: "correct horse battery staple",
+    },
+  });
+  if (setup.status() === 409) {
+    const login = await page.request.post("/api/login", {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        email: "drew@example.com",
+        password: "correct horse battery staple",
+      },
+    });
+    expect(login.status()).toBe(200);
+  }
+  await page.goto("/");
+  await page.getByRole("button", { name: "New session" }).click();
+  await page.getByLabel("Session title").fill("Improve onboarding");
+  await expect(
+    page.getByRole("button", { name: /Prompt session/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Start session" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Improve onboarding" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Pair my Codex" }).click();
+  await expect(page.getByText("Pairing code", { exact: true })).toBeVisible();
+  await page
+    .getByLabel("Message or prompt")
+    .fill("Let us simplify the first-run experience.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(
+    page.getByText("Let us simplify the first-run experience."),
+  ).toBeVisible();
+
+  await page.getByLabel("Message target").click();
+  await page.getByRole("option", { name: "Drew's Codex" }).click();
+  await page
+    .getByLabel("Message or prompt")
+    .fill("Review onboarding and propose the smallest useful improvement.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(
+    page.getByText(
+      "Review onboarding and propose the smallest useful improvement.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Approve request" }).click();
+  await expect(page.getByText("approved", { exact: true })).toBeVisible();
+
+  await page.getByLabel("Idea title").fill("Readiness summary");
+  await page
+    .getByLabel("Idea details")
+    .fill("Show repository readiness before the first agent request.");
+  await page.getByRole("button", { name: "Add idea" }).click();
+  await expect(
+    page.getByText("Readiness summary", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Accept" }).click();
+  await expect(page.getByText("accepted", { exact: true })).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("prompt-session.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: /Promote to structured/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Promote to Structured delivery" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Readiness summary/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Promote session" }),
+  ).toBeEnabled();
+  await page.screenshot({
+    path: test.info().outputPath("promotion-context.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start session from Readiness summary" })
+    .click();
+  await expect(page.getByLabel("Session title")).toHaveValue(
+    "Readiness summary",
+  );
+  await expect(page.getByText("Accepted idea · revision 1")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Start session", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Readiness summary" }),
+  ).toBeVisible();
+  await expect(page.getByText("From accepted idea")).toBeVisible();
+  await expect(page.getByText("Revision 1")).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("idea-session.png"),
+    fullPage: true,
+  });
+
+  const pairing = await page.request.post("/api/environments/pairing-codes", {
+    headers: { "X-Requested-With": "workspace" },
+  });
+  const pairingBody = await pairing.json();
+  const paired = await page.request.post("/api/agent-environments/pair", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      code: pairingBody.code,
+      environment_id: crypto.randomUUID(),
+      label: "Drew Windows",
+      platform: "windows",
+    },
+  });
+  const environment = await paired.json();
+  await page.request.post("/api/agent-environments/heartbeat", {
+    headers: {
+      Authorization: `Bearer ${environment.token}`,
+      "X-Requested-With": "workspace",
+    },
+    data: {
+      usage_sharing: true,
+      session_remaining: 0,
+      session_resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+      usage_checked_at: new Date().toISOString(),
+    },
+  });
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await page.getByLabel("Message target").click();
+  await page.getByRole("option", { name: "Drew's Codex" }).click();
+  await page.getByLabel("Message or prompt").fill("Start another run.");
+  await expect(
+    page.getByText("Drew's Codex usage is exhausted.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await page.screenshot({
+    path: test.info().outputPath("usage-exhausted.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Open agent workspace" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Agent workspace" }),
+  ).toBeVisible();
+  const environmentUrl = page.getByLabel("T3 Code environment URL");
+  await environmentUrl.fill("http://example.com");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Use HTTPS, or an HTTP loopback address",
+  );
+  await environmentUrl.fill("http://127.0.0.1:41235");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(
+    page.locator('iframe[title="Local T3 Code agent workspace"]'),
+  ).toHaveAttribute("src", "http://localhost:41235");
+  const t3Commands: Record<string, unknown>[] = [];
+  let firstApprovalResolved = false;
+  const t3Thread = () => {
+    const starts = t3Commands.filter(
+      (command) => command.type === "thread.turn.start",
+    ).length;
+    const interrupted = t3Commands.some(
+      (command) => command.type === "thread.turn.interrupt",
+    );
+    return {
+      id: "thread-1",
+      projectId: "project-1",
+      title: "Frontend cleanup",
+      interactionMode: "default",
+      latestTurn:
+        starts === 0
+          ? null
+          : starts === 1
+            ? {
+                turnId: "turn-2",
+                state: firstApprovalResolved ? "completed" : "running",
+              }
+            : {
+                turnId: "turn-3",
+                state: interrupted ? "interrupted" : "running",
+              },
+      checkpoints: firstApprovalResolved
+        ? [
+            {
+              turnId: "turn-2",
+              checkpointRef: "refs/t3/checkpoints/thread-1/turn/2",
+              status: "ready",
+              files: [
+                {
+                  path: "frontend/src/App.tsx",
+                  kind: "modified",
+                  additions: 7,
+                  deletions: 2,
+                },
+              ],
+            },
+          ]
+        : [],
+      activities:
+        starts === 1
+          ? [
+              ...(firstApprovalResolved
+                ? [
+                    {
+                      id: "activity-approval-resolved",
+                      kind: "approval.resolved",
+                      payload: { requestId: "approval-request-1" },
+                    },
+                  ]
+                : []),
+              {
+                id: "activity-approval-requested",
+                kind: "approval.requested",
+                payload: {
+                  requestId: "approval-request-1",
+                  requestKind: "command",
+                },
+              },
+            ]
+          : [],
+    };
+  };
+  await page.route(
+    "http://localhost:41235/.well-known/t3/environment",
+    async (route) => {
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ environmentId: "environment-1" }),
+      });
+    },
+  );
+  await page.route(
+    "http://localhost:41235/api/orchestration/snapshot",
+    async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization",
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({
+          projects: [{ id: "project-1", title: "15th-floor" }],
+          threads: [t3Thread()],
+        }),
+      });
+    },
+  );
+  await page.route(
+    "http://localhost:41235/api/orchestration/threads/thread-1",
+    async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization",
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ snapshotSequence: 42, thread: t3Thread() }),
+      });
+    },
+  );
+  await page.route(
+    "http://localhost:41235/api/orchestration/dispatch",
+    async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization,content-type",
+          },
+        });
+        return;
+      }
+      t3Commands.push(route.request().postDataJSON());
+      await route.fulfill({
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ sequence: 42 }),
+      });
+    },
+  );
+  await page.getByLabel("T3 bridge token").fill("local-only-token");
+  await page.getByRole("button", { name: "Link T3 API" }).click();
+  await page.getByRole("combobox", { name: "T3 thread" }).click();
+  await page
+    .getByRole("option", { name: "Frontend cleanup · 15th-floor" })
+    .click();
+  await page.getByRole("button", { name: "Link session" }).click();
+  await expect(page.getByText("Session linked")).toBeVisible();
+  await expect(
+    page.locator('iframe[title="Local T3 Code agent workspace"]'),
+  ).toHaveAttribute("src", "http://localhost:41235/environment-1/thread-1");
+  const localLinks = await page.evaluate(() =>
+    localStorage.getItem("team-workspace:t3-thread-links"),
+  );
+  expect(localLinks).toContain("thread-1");
+  expect(localLinks).not.toContain("local-only-token");
+  const runInT3 = page.getByRole("button", {
+    name: /Run “Review onboarding and propose the smallest useful improvement/,
+  });
+  await runInT3.click();
+  await expect.poll(() => t3Commands.length).toBe(1);
+  expect(t3Commands[0]).toMatchObject({
+    type: "thread.turn.start",
+    threadId: "thread-1",
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    message: {
+      role: "user",
+      text: "Review onboarding and propose the smallest useful improvement.",
+      attachments: [],
+    },
+  });
+  await expect(runInT3).toBeHidden();
+  const sessions = await page.request.get("/api/collaboration-sessions");
+  const sourceSession = (await sessions.json()).find(
+    (item: { title: string }) => item.title === "Improve onboarding",
+  );
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/collaboration-sessions/${sourceSession.id}`,
+        );
+        const detail = await response.json();
+        return detail.prompt_requests[0].status;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("needs_input");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await expect(page.getByText("needs input", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "T3 is waiting for command approval in the linked Agent workspace.",
+    ),
+  ).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("t3-permission-wait.png"),
+    fullPage: true,
+  });
+  firstApprovalResolved = true;
+  await page.getByRole("button", { name: "Review in Agent workspace" }).click();
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/collaboration-sessions/${sourceSession.id}`,
+        );
+        const detail = await response.json();
+        return detail.prompt_requests[0].status;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("completed");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await expect(
+    page.getByText("T3 completed the approved prompt in the linked thread."),
+  ).toBeVisible();
+  await expect(page.getByText("completed", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 changed file")).toBeVisible();
+  await expect(page.getByText("frontend/src/App.tsx")).toBeVisible();
+  await expect(page.getByText("+7 −2")).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("t3-dispatched-prompt.png"),
+    fullPage: true,
+  });
+
+  await page.request.post("/api/agent-environments/heartbeat", {
+    headers: {
+      Authorization: `Bearer ${environment.token}`,
+      "X-Requested-With": "workspace",
+    },
+    data: {
+      usage_sharing: true,
+      session_remaining: 50,
+      session_resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+      usage_checked_at: new Date().toISOString(),
+    },
+  });
+  const workspace = await page.request.get("/api/workspace");
+  const currentMember = (await workspace.json()).current_member;
+  const cancellable = await page.request.post(
+    `/api/collaboration-sessions/${sourceSession.id}/prompt-requests`,
+    {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        request_key: "cancel-linked-t3",
+        target_member_id: currentMember.id,
+        prompt: "Inspect the cancellation path.",
+        permission_mode: "read_only",
+      },
+    },
+  );
+  const cancellablePrompt = await cancellable.json();
+  await page.request.post(
+    `/api/prompt-requests/${cancellablePrompt.id}/approve`,
+    { headers: { "X-Requested-With": "workspace" } },
+  );
+  await page.getByRole("button", { name: "Open agent workspace" }).click();
+  await page
+    .getByRole("button", { name: /Run “Inspect the cancellation path/ })
+    .click();
+  await expect.poll(() => t3Commands.length).toBe(2);
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `/api/collaboration-sessions/${sourceSession.id}`,
+      );
+      const detail = await response.json();
+      return detail.prompt_requests.find(
+        (prompt: { id: string }) => prompt.id === cancellablePrompt.id,
+      ).status;
+    })
+    .toBe("running");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await page.getByRole("button", { name: "Cancel run" }).click();
+  await expect.poll(() => t3Commands.length).toBe(3);
+  expect(t3Commands[2]).toMatchObject({
+    type: "thread.turn.interrupt",
+    threadId: "thread-1",
+    turnId: "turn-3",
+  });
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/collaboration-sessions/${sourceSession.id}`,
+        );
+        const detail = await response.json();
+        return detail.prompt_requests.find(
+          (prompt: { id: string }) => prompt.id === cancellablePrompt.id,
+        ).status;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("interrupted");
+  await page.getByRole("button", { name: "Improve onboarding" }).click();
+  await expect(page.getByText("interrupted", { exact: true })).toBeVisible();
+  await page
+    .getByText("Inspect the cancellation path.", { exact: true })
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: test.info().outputPath("t3-cancelled-prompt.png"),
+    fullPage: true,
+  });
+});

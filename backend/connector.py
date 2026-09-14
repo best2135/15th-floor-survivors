@@ -129,6 +129,7 @@ def build_mcp(server: str, token: str) -> FastMCP:
         submission_key: str,
         title: str,
         tasks: list[dict[str, Any]],
+        collaboration_session_id: str | None = None,
     ) -> dict[str, Any]:
         """Submit a draft for coordinator review without approving it."""
         return await request(
@@ -137,6 +138,7 @@ def build_mcp(server: str, token: str) -> FastMCP:
                 "submission_key": submission_key,
                 "title": title,
                 "tasks": tasks,
+                "collaboration_session_id": collaboration_session_id,
             },
         )
 

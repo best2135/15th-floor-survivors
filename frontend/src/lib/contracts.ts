@@ -17,6 +17,146 @@ export type Invitation = {
   expires_at: string;
 };
 
+export type CollaborationSessionSummary = {
+  id: string;
+  title: string;
+  workflow: "prompt" | "structured";
+  permission_mode: "read_only" | "workspace_write";
+  status: "active" | "archived";
+  created_by: Member;
+  participant_ids: string[];
+  source_idea_id: string | null;
+  source_idea_revision: number | null;
+  created_at: string;
+  last_event_at: string | null;
+};
+
+export type SessionEvent = {
+  id: string;
+  sequence: number;
+  event_key: string;
+  kind:
+    | "message"
+    | "prompt_request"
+    | "prompt_status"
+    | "agent_message"
+    | "permission_request"
+    | "idea"
+    | "system";
+  author: Member | null;
+  body: string;
+  data: Record<string, unknown>;
+  created_at: string;
+};
+
+export type PromptRequest = {
+  id: string;
+  request_key: string;
+  requester: Member;
+  target: Member;
+  prompt: string;
+  permission_mode: "read_only" | "workspace_write";
+  status:
+    | "waiting_for_owner"
+    | "approved"
+    | "declined"
+    | "starting"
+    | "running"
+    | "needs_input"
+    | "cancellation_requested"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "interrupted";
+  created_at: string;
+  decided_at: string | null;
+  attempts: {
+    id: string;
+    number: number;
+    environment_id: string | null;
+    backend: "legacy" | "t3";
+    changed_files: {
+      path: string;
+      kind: string;
+      additions: number;
+      deletions: number;
+    }[];
+    checkpoint_ref: string | null;
+    external_turn_id: string | null;
+    status:
+      | "starting"
+      | "running"
+      | "needs_input"
+      | "completed"
+      | "failed"
+      | "cancelled"
+      | "interrupted";
+    started_at: string;
+    completed_at: string | null;
+  }[];
+};
+
+export type SessionIdea = {
+  id: string;
+  author: Member;
+  title: string;
+  body: string;
+  status: "draft" | "accepted" | "rejected";
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PermissionRequest = {
+  id: string;
+  prompt_request_id: string;
+  attempt_id: string;
+  owner: Member;
+  kind: "command" | "file_change";
+  summary: string;
+  status: "waiting" | "approved" | "declined";
+  created_at: string;
+  resolved_at: string | null;
+};
+
+export type CollaborationSession = {
+  session: CollaborationSessionSummary;
+  participants: Member[];
+  events: SessionEvent[];
+  prompt_requests: PromptRequest[];
+  permission_requests: PermissionRequest[];
+  ideas: SessionIdea[];
+  source_idea: SessionIdea | null;
+  promotion: {
+    promoted_by: Member;
+    event_ids: string[];
+    idea_ids: string[];
+    context: {
+      messages?: { kind: string; author: string; body: string }[];
+      ideas?: { title: string; body: string; author: string }[];
+    };
+    created_at: string;
+  } | null;
+  warnings: string[];
+};
+
+export type LocalEnvironment = {
+  id: string;
+  member: Member;
+  label: string;
+  platform: "windows" | "linux";
+  connection: "connected" | "offline";
+  capabilities: string[];
+  usage_state:
+    "available" | "low" | "exhausted" | "stale" | "unknown" | "private";
+  session_remaining: number | null;
+  session_resets_at: string | null;
+  weekly_remaining: number | null;
+  weekly_resets_at: string | null;
+  usage_checked_at: string | null;
+  last_seen_at: string;
+};
+
 export type ContextPackage = {
   id: string;
   revision: number;

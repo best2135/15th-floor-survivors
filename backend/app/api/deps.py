@@ -5,7 +5,13 @@ from sqlmodel import Session, col, select
 
 from backend.app.core.db import get_db
 from backend.app.core.security import digest
-from backend.app.models import AgentCredential, LoginSession, Member, now
+from backend.app.models import (
+    AgentCredential,
+    LocalEnvironment,
+    LoginSession,
+    Member,
+    now,
+)
 
 Db = Annotated[Session, Depends(get_db)]
 
@@ -41,6 +47,26 @@ def current_agent(request: Request, db: Db) -> AgentCredential:
 
 CurrentMember = Annotated[Member, Depends(current_member)]
 CurrentAgent = Annotated[AgentCredential, Depends(current_agent)]
+
+
+def current_environment(request: Request, db: Db) -> LocalEnvironment:
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not 32 <= len(token) <= 128:
+        raise HTTPException(401, "Pair this local environment again.")
+    environment = db.exec(
+        select(LocalEnvironment)
+        .where(
+            LocalEnvironment.token_hash == digest(token),
+            col(LocalEnvironment.revoked).is_(False),
+        )
+        .with_for_update()
+    ).first()
+    if environment is None:
+        raise HTTPException(401, "Pair this local environment again.")
+    return environment
+
+
+CurrentEnvironment = Annotated[LocalEnvironment, Depends(current_environment)]
 
 
 def current_coordinator(member: CurrentMember) -> Member:
