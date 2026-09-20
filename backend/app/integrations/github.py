@@ -38,6 +38,31 @@ def get(token: str, path: str, *, allow_unavailable: bool = False) -> Any:
         raise GitHubAPIError("GitHub could not confirm the request.") from None
 
 
+def delete(token: str, path: str, *, allow_missing: bool = False) -> None:
+    try:
+        response = httpx.delete(
+            f"{GITHUB_API_URL}{path}",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            },
+            timeout=15,
+        )
+        if allow_missing and response.status_code == 404:
+            return
+        response.raise_for_status()
+    except httpx.HTTPError:
+        raise GitHubAPIError("GitHub could not confirm the request.") from None
+
+
+def delete_branch(token: str, repository: str, branch: str) -> None:
+    ref = quote(branch, safe="")
+    delete(
+        token, f"/repos/{repository}/git/refs/heads/{ref}", allow_missing=True
+    )
+
+
 def required_string(value: Any, name: str) -> str:
     result = value.get(name) if isinstance(value, dict) else None
     if not isinstance(result, str) or not result:

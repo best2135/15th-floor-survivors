@@ -57,11 +57,9 @@ def connect_test_github(member_id: str) -> None:
         db.add(
             GitHubConnection(
                 workspace_id=member.workspace_id,
-                repository_id="repository-1",
-                repository="best2135/15th-floor-survivors",
-                repository_url=(
-                    "https://github.com/best2135/15th-floor-survivors"
-                ),
+                repository_id="101",
+                repository="example/project",
+                repository_url="https://github.com/example/project",
                 default_branch="main",
                 token_ciphertext="test-token-ciphertext",
                 connected_by_id=member.id,
@@ -334,6 +332,20 @@ def ready_claims(monkeypatch: pytest.MonkeyPatch) -> TeamClaimScenario:
         )
         assert response.status_code == 201, response.text
         claimed[name] = response.json()
+        owner_client = human if name == "Drew" else alice
+        confirmed = owner_client.post(
+            f"/api/branch-leases/{claimed[name]['branch_lease']['id']}/confirm",
+            json={
+                "confirmation_key": f"confirm-{task['key']}",
+                "environment_key": f"t3-{name.lower()}",
+                "base_commit": "0" * 40,
+                "head_commit": ("a" if name == "Drew" else "c") * 40,
+                "ahead_count": 1,
+                "behind_count": 0,
+                "clean": True,
+            },
+        )
+        assert confirmed.status_code == 200, confirmed.text
         assert (
             agents[name]
             .post(

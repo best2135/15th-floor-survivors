@@ -288,6 +288,13 @@ def test_reconnect_and_retry_safe_reassignment(monkeypatch):
     assert retried.json()["state"] == "synced"
     assert retried.json()["attempts"] == 2
     assert assignments == 1
+    transferred = next(
+        lease
+        for lease in restarted.get("/api/branch-leases").json()
+        if lease["plan_item_id"] == claimed["Alice"]["task"]["id"]
+    )
+    assert transferred["status"] == "reassigned"
+    assert transferred["owner"]["id"] == members["Charlie"]["id"]
     blocked_detail = restarted.get(
         f"/api/tasks/{claimed['Drew']['task']['id']}"
     ).json()
@@ -330,11 +337,7 @@ def test_reconnect_and_retry_safe_reassignment(monkeypatch):
     )
     new_claim = charlie_agent.post(
         f"/api/agent/work-sessions/{charlie_session}/claims",
-        json={
-            "task_id": claimed["Alice"]["task"]["id"],
-            "branch": "feat/charlie-takeover",
-            "worktree": "charlie-takeover",
-        },
+        json={"task_id": claimed["Alice"]["task"]["id"]},
     )
     assert new_claim.status_code == 201, new_claim.text
     assert new_claim.json()["context"]["revision"] == 2

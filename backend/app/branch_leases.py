@@ -198,6 +198,15 @@ def reserve_task_branch(
     proposal = db.get(PlanProposal, task.proposal_id)
     if proposal is None or proposal.workspace_id != member.workspace_id:
         raise HTTPException(404, "Task not found.")
+    existing = task_lease(db, task.id)
+    if existing is not None:
+        if existing.owner_member_id != member.id:
+            raise HTTPException(
+                409, "This task branch belongs to another owner."
+            )
+        if existing.status not in OPEN_BRANCH_STATUSES:
+            raise HTTPException(409, "This task branch lease is closed.")
+        return existing
     connection = workspace_repository(db, member.workspace_id)
     return reserve_branch(
         db,
@@ -446,3 +455,29 @@ def abandon_lease(
     lease.closed_at = now()
     lease.updated_at = now()
     clear_pending_move(lease)
+
+
+def transfer_task_lease(
+    db: Session,
+    task_id: UUID,
+    new_owner_id: UUID,
+) -> BranchLease | None:
+    lease = db.exec(
+        select(BranchLease)
+        .where(BranchLease.plan_item_id == task_id)
+        .with_for_update()
+    ).first()
+    if lease is None:
+        return None
+    if lease.status not in OPEN_BRANCH_STATUSES:
+        raise HTTPException(409, "The task branch lease is already closed.")
+    lease.owner_member_id = new_owner_id
+    lease.environment_key = None
+    lease.confirmation_key = None
+    lease.status = "reassigned"
+    lease.last_error = None
+    lease.freshness_at = None
+    lease.updated_at = now()
+    clear_pending_move(lease)
+    db.add(lease)
+    return lease
