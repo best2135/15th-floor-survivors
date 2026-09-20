@@ -60,6 +60,8 @@ def upgrade():
         ),
         sa.Column("ahead_count", sa.Integer(), nullable=False),
         sa.Column("behind_count", sa.Integer(), nullable=False),
+        sa.Column("working_tree_clean", sa.Boolean(), nullable=False),
+        sa.Column("run_active", sa.Boolean(), nullable=False),
         sa.Column(
             "status", sqlmodel.sql.sqltypes.AutoString(), nullable=False
         ),

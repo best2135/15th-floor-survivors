@@ -211,6 +211,43 @@ def test_prompt_owner_reserves_and_confirms_branch_through_api():
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["status"] == "active"
 
+    running = {
+        "environment_key": "t3-environment-1",
+        "base_commit": "a" * 40,
+        "head_commit": "b" * 40,
+        "ahead_count": 1,
+        "behind_count": 0,
+        "clean": True,
+        "run_active": True,
+        "remote_exists": True,
+    }
+    assert (
+        client.post(
+            f"/api/branch-leases/{lease['id']}/evidence",
+            json={**running, "event_key": "branch-run-active"},
+        ).status_code
+        == 200
+    )
+    blocked_move = client.post(
+        f"/api/branch-leases/{lease['id']}/move-request",
+        json={
+            "request_key": "move-while-running",
+            "branch": "codex/blocked-move",
+        },
+    )
+    assert blocked_move.status_code == 409
+    assert (
+        client.post(
+            f"/api/branch-leases/{lease['id']}/evidence",
+            json={
+                **running,
+                "event_key": "branch-run-stopped",
+                "run_active": False,
+            },
+        ).status_code
+        == 200
+    )
+
     move = client.post(
         f"/api/branch-leases/{lease['id']}/move-request",
         json={

@@ -692,6 +692,9 @@ def start_t3_prompt(
                 409,
                 "Confirm a fresh branch checkout before T3 starts this write.",
             )
+        lease.run_active = True
+        lease.updated_at = now()
+        db.add(lease)
     require_usage_capacity(db, member.id)
     db.exec(
         select(Member).where(Member.id == member.id).with_for_update()
@@ -773,6 +776,7 @@ def record_t3_prompt_event(
         .with_for_update()
     ).first()
     attempt = db.get(PromptAttempt, data.attempt_id)
+    lease = prompt_lease(db, prompt.id) if prompt else None
     if (
         prompt is None
         or attempt is None
@@ -829,6 +833,15 @@ def record_t3_prompt_event(
             item.model_dump() for item in data.changed_files
         ]
         attempt.checkpoint_ref = data.checkpoint_ref
+    if lease is not None:
+        lease.run_active = data.status in {
+            "starting",
+            "running",
+            "needs_input",
+            "cancellation_requested",
+        }
+        lease.updated_at = now()
+        db.add(lease)
     db.add(prompt)
     db.add(attempt)
     db.commit()

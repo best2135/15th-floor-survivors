@@ -69,6 +69,8 @@ def branch_lease_view(db: Session, lease: BranchLease) -> dict:
         "head_commit": lease.head_commit,
         "ahead_count": lease.ahead_count,
         "behind_count": lease.behind_count,
+        "working_tree_clean": lease.working_tree_clean,
+        "run_active": lease.run_active,
         "status": lease.status,
         "pending_branch": lease.pending_branch,
         "move_requested_by_id": lease.move_requested_by_id,
@@ -303,6 +305,8 @@ def confirm_checkout(
     lease.head_commit = data.head_commit.casefold()
     lease.ahead_count = data.ahead_count
     lease.behind_count = data.behind_count
+    lease.working_tree_clean = data.clean
+    lease.run_active = False
     lease.status = "active"
     lease.last_error = None
     lease.freshness_at = now()
@@ -327,6 +331,8 @@ def record_evidence(
     lease.head_commit = data.head_commit.casefold()
     lease.ahead_count = data.ahead_count
     lease.behind_count = data.behind_count
+    lease.working_tree_clean = data.clean
+    lease.run_active = data.run_active
     lease.freshness_at = now()
     lease.updated_at = now()
     if not data.remote_exists or data.error:
@@ -347,7 +353,12 @@ def request_move(
 ) -> None:
     if lease.owner_member_id != member.id:
         raise HTTPException(403, "Only the branch owner can request a move.")
-    if lease.status != "active" or lease.last_error:
+    if (
+        lease.status != "active"
+        or lease.last_error
+        or not lease.working_tree_clean
+        or lease.run_active
+    ):
         raise HTTPException(
             409, "Resolve this branch before requesting a move."
         )
@@ -480,6 +491,8 @@ def transfer_task_lease(
     lease.status = "reassigned"
     lease.last_error = None
     lease.freshness_at = None
+    lease.working_tree_clean = False
+    lease.run_active = False
     lease.updated_at = now()
     clear_pending_move(lease)
     db.add(lease)

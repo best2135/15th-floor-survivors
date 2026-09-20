@@ -62,6 +62,8 @@ export type BranchLease = {
   head_commit: string | null;
   ahead_count: number;
   behind_count: number;
+  working_tree_clean: boolean;
+  run_active: boolean;
   status:
     | "reserved"
     | "active"

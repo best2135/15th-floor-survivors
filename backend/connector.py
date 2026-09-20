@@ -190,6 +190,7 @@ def build_mcp(server: str, token: str) -> FastMCP:
         ahead_count: int,
         behind_count: int,
         clean: bool,
+        run_active: bool,
         remote_exists: bool,
         error: str | None = None,
     ) -> dict[str, Any]:
@@ -204,6 +205,7 @@ def build_mcp(server: str, token: str) -> FastMCP:
                 "ahead_count": ahead_count,
                 "behind_count": behind_count,
                 "clean": clean,
+                "run_active": run_active,
                 "remote_exists": remote_exists,
                 "error": error,
             },

@@ -300,6 +300,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                             "ahead_count": 1,
                             "behind_count": 0,
                             "clean": True,
+                            "run_active": False,
                             "remote_exists": True,
                         },
                     )

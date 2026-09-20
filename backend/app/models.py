@@ -855,6 +855,8 @@ class BranchLease(SQLModel, table=True):
     head_commit: str | None = None
     ahead_count: int = 0
     behind_count: int = 0
+    working_tree_clean: bool = False
+    run_active: bool = False
     status: str = "reserved"
     pending_branch: str | None = None
     normalized_pending_branch: str | None = None
@@ -1782,6 +1784,8 @@ class BranchLeaseView(SQLModel):
     head_commit: str | None
     ahead_count: int
     behind_count: int
+    working_tree_clean: bool
+    run_active: bool
     status: Literal[
         "reserved",
         "active",
@@ -1829,6 +1833,7 @@ class BranchEvidenceInput(SQLModel):
     ahead_count: int = Field(ge=0)
     behind_count: int = Field(ge=0)
     clean: bool
+    run_active: bool
     remote_exists: bool
     error: Detail | None = None
 
