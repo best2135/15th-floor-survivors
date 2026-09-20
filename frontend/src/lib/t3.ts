@@ -2,6 +2,7 @@ export type T3Project = {
   id: string;
   title: string;
   repository: string | null;
+  workspaceRoot: string | null;
 };
 
 type T3TurnState = "running" | "interrupted" | "completed" | "error";
@@ -76,7 +77,13 @@ function projects(value: unknown): T3Project[] {
         : identity && typeof identity.canonicalKey === "string"
           ? identity.canonicalKey.split("/").slice(-2).join("/").toLowerCase()
           : null;
-    return { id: item.id, title: item.title, repository };
+    return {
+      id: item.id,
+      title: item.title,
+      repository,
+      workspaceRoot:
+        typeof item.workspaceRoot === "string" ? item.workspaceRoot : null,
+    };
   });
 }
 
