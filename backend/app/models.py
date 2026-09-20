@@ -845,6 +845,8 @@ class BranchLease(SQLModel, table=True):
         foreign_key="promptrequest.id",
     )
     owner_member_id: UUID = Field(foreign_key="member.id", index=True)
+    reservation_key: str
+    confirmation_key: str | None = None
     environment_key: str | None = None
     base_branch: str
     base_commit: str | None = None

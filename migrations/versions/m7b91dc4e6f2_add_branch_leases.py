@@ -35,6 +35,16 @@ def upgrade():
         sa.Column("prompt_request_id", sa.Uuid(), nullable=True),
         sa.Column("owner_member_id", sa.Uuid(), nullable=False),
         sa.Column(
+            "reservation_key",
+            sqlmodel.sql.sqltypes.AutoString(),
+            nullable=False,
+        ),
+        sa.Column(
+            "confirmation_key",
+            sqlmodel.sql.sqltypes.AutoString(),
+            nullable=True,
+        ),
+        sa.Column(
             "environment_key",
             sqlmodel.sql.sqltypes.AutoString(),
             nullable=True,

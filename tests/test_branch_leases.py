@@ -1,11 +1,14 @@
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from backend.app.branch_leases import confirm_checkout, normalize_branch
 from backend.app.core.db import engine
 from backend.app.models import (
+    BranchCheckoutConfirmationInput,
     BranchLease,
     CollaborationSession,
     Member,
@@ -47,6 +50,7 @@ def prompt_lease(
         normalized_branch=branch.casefold(),
         prompt_request_id=prompt.id,
         owner_member_id=member.id,
+        reservation_key=f"reserve-{uuid4()}",
         base_branch="main",
         status=status,
     )
@@ -68,6 +72,80 @@ def test_open_branch_names_are_unique_case_insensitively():
         db.add(prompt_lease(db, member, "CODEX/app-1-LOGIN"))
         with pytest.raises(IntegrityError):
             db.commit()
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["main..fix", "/absolute", "trailing/", "bad branch", "topic.lock"],
+)
+def test_invalid_branch_names_are_rejected(branch):
+    with pytest.raises(HTTPException) as error:
+        normalize_branch(branch)
+    assert getattr(error.value, "status_code", None) == 422
+
+
+def test_owner_confirms_reserved_checkout():
+    workspace = setup_coordinator()
+    with Session(engine) as db:
+        member = db.exec(
+            select(Member).where(Member.id == workspace.member["id"])
+        ).one()
+        lease = prompt_lease(db, member, "codex/app-2-picker")
+        db.add(lease)
+        db.commit()
+        db.refresh(lease)
+        confirmation = BranchCheckoutConfirmationInput(
+            confirmation_key="confirm-1",
+            environment_key="t3-environment-1",
+            base_commit="a" * 40,
+            head_commit="b" * 40,
+            ahead_count=1,
+            behind_count=0,
+            clean=True,
+        )
+        confirm_checkout(lease, member, confirmation)
+        db.add(lease)
+        db.commit()
+        db.refresh(lease)
+        assert lease.status == "active"
+        assert lease.environment_key == "t3-environment-1"
+        assert lease.head_commit == "b" * 40
+
+        confirm_checkout(lease, member, confirmation)
+
+
+def test_another_member_cannot_confirm_checkout():
+    workspace = setup_coordinator()
+    with Session(engine) as db:
+        owner = db.exec(
+            select(Member).where(Member.id == workspace.member["id"])
+        ).one()
+        teammate = Member(
+            workspace_id=owner.workspace_id,
+            name="Alice",
+            email="alice@example.com",
+            password_hash="not-used-in-this-test",
+        )
+        lease = prompt_lease(db, owner, "codex/app-3-owner")
+        db.add(teammate)
+        db.add(lease)
+        db.commit()
+        db.refresh(lease)
+        with pytest.raises(HTTPException) as error:
+            confirm_checkout(
+                lease,
+                teammate,
+                BranchCheckoutConfirmationInput(
+                    confirmation_key="confirm-2",
+                    environment_key="t3-environment-2",
+                    base_commit="a" * 40,
+                    head_commit="b" * 40,
+                    ahead_count=0,
+                    behind_count=0,
+                    clean=True,
+                ),
+            )
+        assert getattr(error.value, "status_code", None) == 403
 
 
 def test_closed_branch_name_can_be_reserved_again():
