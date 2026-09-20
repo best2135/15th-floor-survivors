@@ -1,10 +1,13 @@
 from dataclasses import dataclass
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import Session
 
+from backend.app.core.db import engine
 from backend.app.main import app
+from backend.app.models import GitHubConnection, Member
 
 
 @dataclass
@@ -47,6 +50,26 @@ INSPECTION = {
 }
 
 
+def connect_test_github(member_id: str) -> None:
+    with Session(engine) as db:
+        member = db.get(Member, UUID(member_id))
+        assert member is not None
+        db.add(
+            GitHubConnection(
+                workspace_id=member.workspace_id,
+                repository_id="repository-1",
+                repository="best2135/15th-floor-survivors",
+                repository_url=(
+                    "https://github.com/best2135/15th-floor-survivors"
+                ),
+                default_branch="main",
+                token_ciphertext="test-token-ciphertext",
+                connected_by_id=member.id,
+            )
+        )
+        db.commit()
+
+
 def setup_coordinator() -> WorkspaceScenario:
     coordinator = TestClient(app, headers={"X-Requested-With": "workspace"})
     assert (
@@ -73,6 +96,7 @@ def ready_task(monkeypatch: pytest.MonkeyPatch) -> ClaimScenario:
     workspace = setup_coordinator()
     human = workspace.coordinator
     member = workspace.member
+    connect_test_github(member["id"])
     monkeypatch.setattr(plans, "inspect_workspace", lambda api_key: INSPECTION)
     assert (
         human.post(
@@ -175,6 +199,7 @@ def ready_claims(monkeypatch: pytest.MonkeyPatch) -> TeamClaimScenario:
     alice_member = next(
         member for member in members if member["name"] == "Alice"
     )
+    connect_test_github(drew["id"])
     monkeypatch.setattr(
         plans,
         "inspect_workspace",
@@ -305,11 +330,7 @@ def ready_claims(monkeypatch: pytest.MonkeyPatch) -> TeamClaimScenario:
     for name, task in zip(("Drew", "Alice"), tasks, strict=True):
         response = agents[name].post(
             f"/api/agent/work-sessions/{sessions[name]}/claims",
-            json={
-                "task_id": task["id"],
-                "branch": f"feat/{task['key']}",
-                "worktree": task["key"],
-            },
+            json={"task_id": task["id"]},
         )
         assert response.status_code == 201, response.text
         claimed[name] = response.json()

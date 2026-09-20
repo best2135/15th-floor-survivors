@@ -1833,8 +1833,6 @@ class BranchAbandonInput(SQLModel):
 class ClaimInput(SQLModel):
     model_config = SQLModelConfig(extra="forbid")
     task_id: UUID
-    branch: WorkReference
-    worktree: WorkReference
 
 
 class EarlyStartInput(SQLModel):
@@ -1876,6 +1874,7 @@ class ClaimView(SQLModel):
     work_session_id: UUID
     branch: str
     worktree: str
+    branch_lease: BranchLeaseView
     claimed_at: datetime
     acknowledged_context_revision: int | None
     activity: SessionReport

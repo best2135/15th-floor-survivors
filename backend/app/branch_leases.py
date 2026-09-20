@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from backend.app.models import (
+    BranchAbandonInput,
     BranchCheckoutConfirmationInput,
     BranchEvidenceInput,
     BranchLease,
@@ -400,3 +401,21 @@ def evidence_is_fresh(lease: BranchLease) -> bool:
     return bool(
         lease.freshness_at and now() - lease.freshness_at <= FRESH_EVIDENCE_FOR
     )
+
+
+def abandon_lease(
+    lease: BranchLease,
+    coordinator: Member,
+    data: BranchAbandonInput,
+) -> None:
+    if coordinator.role != "coordinator":
+        raise HTTPException(403, "Coordinator access is required.")
+    if lease.status not in OPEN_BRANCH_STATUSES:
+        if lease.status == "abandoned":
+            return
+        raise HTTPException(409, "This branch lease is already closed.")
+    lease.status = "abandoned"
+    lease.last_error = data.reason
+    lease.closed_at = now()
+    lease.updated_at = now()
+    clear_pending_move(lease)

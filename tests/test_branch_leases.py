@@ -14,7 +14,7 @@ from backend.app.models import (
     Member,
     PromptRequest,
 )
-from tests.scenarios import setup_coordinator
+from tests.scenarios import connect_test_github, setup_coordinator
 
 
 def prompt_lease(
@@ -146,6 +146,70 @@ def test_another_member_cannot_confirm_checkout():
                 ),
             )
         assert getattr(error.value, "status_code", None) == 403
+
+
+def test_prompt_owner_reserves_and_confirms_branch_through_api():
+    workspace = setup_coordinator()
+    client = workspace.coordinator
+    member_id = workspace.member["id"]
+    connect_test_github(member_id)
+    session = client.post(
+        "/api/collaboration-sessions",
+        json={
+            "session_key": "branch-api",
+            "title": "Branch API",
+            "workflow": "prompt",
+            "permission_mode": "workspace_write",
+            "participant_ids": [member_id],
+        },
+    ).json()
+    prompt = client.post(
+        f"/api/collaboration-sessions/{session['session']['id']}"
+        "/prompt-requests",
+        json={
+            "request_key": "branch-api-write",
+            "target_member_id": member_id,
+            "prompt": "Implement the branch picker.",
+            "permission_mode": "workspace_write",
+        },
+    ).json()
+    assert (
+        client.post(f"/api/prompt-requests/{prompt['id']}/approve").status_code
+        == 200
+    )
+    protected = client.post(
+        f"/api/prompt-requests/{prompt['id']}/branch-lease",
+        json={"reservation_key": "reserve-main", "branch": "main"},
+    )
+    assert protected.status_code == 409
+
+    reserved = client.post(
+        f"/api/prompt-requests/{prompt['id']}/branch-lease",
+        json={
+            "reservation_key": "reserve-picker",
+            "branch": "codex/branch-picker",
+        },
+    )
+    assert reserved.status_code == 200, reserved.text
+    lease = reserved.json()
+    assert lease["status"] == "reserved"
+    assert lease["owner"]["id"] == member_id
+    assert client.get("/api/branch-leases").json()[0]["id"] == lease["id"]
+
+    confirmed = client.post(
+        f"/api/branch-leases/{lease['id']}/confirm",
+        json={
+            "confirmation_key": "confirm-picker",
+            "environment_key": "t3-environment-1",
+            "base_commit": "a" * 40,
+            "head_commit": "b" * 40,
+            "ahead_count": 1,
+            "behind_count": 0,
+            "clean": True,
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["status"] == "active"
 
 
 def test_closed_branch_name_can_be_reserved_again():

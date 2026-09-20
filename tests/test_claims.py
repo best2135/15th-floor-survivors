@@ -23,15 +23,11 @@ def test_owner_claims_and_acknowledges_curated_context(monkeypatch):
             "assignee_id": "linear-drew",
         },
     )
-    payload = {
-        "task_id": task["id"],
-        "branch": "feat/claim-context",
-        "worktree": "claim-context",
-    }
+    payload = {"task_id": task["id"]}
     assert (
         agent.post(
             f"/api/agent/work-sessions/{session_id}/claims",
-            json={**payload, "member_id": str(uuid4())},
+            json={**payload, "branch": "feat/client-choice"},
         ).status_code
         == 422
     )
@@ -44,8 +40,10 @@ def test_owner_claims_and_acknowledges_curated_context(monkeypatch):
         claim["task"]["owner_member_id"]
         == human.get("/api/workspace").json()["current_member"]["id"]
     )
-    assert claim["branch"] == "feat/claim-context"
-    assert claim["worktree"] == "claim-context"
+    assert claim["branch"] == "codex/claim-api"
+    assert claim["worktree"] == "claim-api"
+    assert claim["branch_lease"]["branch"] == "codex/claim-api"
+    assert claim["branch_lease"]["status"] == "reserved"
     assert claim["context"]["revision"] == 1
     assert claim["context"]["approved_spec"] == {
         "title": "Claim context",
@@ -111,11 +109,7 @@ def test_claim_race_and_owner_boundaries(monkeypatch):
             "assignee_id": "linear-someone-else",
         },
     )
-    claim_data = {
-        "task_id": task["id"],
-        "branch": "feat/claim-context",
-        "worktree": "claim-context",
-    }
+    claim_data = {"task_id": task["id"]}
     assert (
         agent.post(
             f"/api/agent/work-sessions/{first_session}/claims",
@@ -150,11 +144,7 @@ def test_claim_race_and_owner_boundaries(monkeypatch):
         ) as client:
             return session_id, client.post(
                 f"/api/agent/work-sessions/{session_id}/claims",
-                json={
-                    **claim_data,
-                    "branch": f"feat/{session_id[:8]}",
-                    "worktree": session_id[:8],
-                },
+                json=claim_data,
             )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -204,11 +194,7 @@ def test_claim_race_and_owner_boundaries(monkeypatch):
     assert (
         agent.post(
             f"/api/agent/work-sessions/{winning_session}/claims",
-            json={
-                "task_id": second_task["id"],
-                "branch": "feat/second-task",
-                "worktree": "second-task",
-            },
+            json={"task_id": second_task["id"]},
         ).status_code
         == 409
     )
@@ -297,11 +283,7 @@ def test_draft_and_unsynchronized_tasks_are_not_claimable(monkeypatch):
         json={"id": session_id, "label": "Codex"},
     )
     draft = proposal("draft-plan")
-    claim_payload = {
-        "task_id": draft["tasks"][0]["id"],
-        "branch": "feat/unavailable",
-        "worktree": "unavailable",
-    }
+    claim_payload = {"task_id": draft["tasks"][0]["id"]}
     assert (
         agent.post(
             f"/api/agent/work-sessions/{session_id}/claims",

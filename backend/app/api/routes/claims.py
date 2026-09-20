@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import Coordinator, CurrentAgent, CurrentMember, Db
+from backend.app.branch_leases import reserve_task_branch
 from backend.app.core.security import decrypt_provider_secret
 from backend.app.dependencies import dependency_views, task_eligibility
 from backend.app.integrations.linear import LinearAPIError, issue_owner
@@ -98,11 +99,7 @@ def return_existing_claim(
     data: ClaimInput,
     response: Response,
 ) -> dict:
-    if (
-        claim.plan_item_id != data.task_id
-        or claim.branch != data.branch
-        or claim.worktree != data.worktree
-    ):
+    if claim.plan_item_id != data.task_id:
         raise HTTPException(
             409, "This work session already has an active claim."
         )
@@ -171,8 +168,6 @@ def claim_next_task(
             session_id,
             ClaimInput(
                 task_id=task.id,
-                branch=f"codex/{task.key}",
-                worktree=f".worktrees/{task.key}",
             ),
             Response(),
             credential,
@@ -255,10 +250,17 @@ def claim_task(
         work_session_id=session.id,
         member_id=member.id,
         context_revision_id=context.id,
-        branch=data.branch,
-        worktree=data.worktree,
+        branch=f"codex/{task.key}",
+        worktree=task.key,
     )
     db.add(claim)
+    db.flush()
+    reserve_task_branch(
+        db,
+        task,
+        member,
+        reservation_key=f"claim-{claim.id}",
+    )
     try:
         db.commit()
     except IntegrityError:

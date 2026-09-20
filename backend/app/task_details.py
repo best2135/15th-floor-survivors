@@ -4,9 +4,11 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlmodel import Session, col, select
 
+from backend.app.branch_leases import branch_lease_view
 from backend.app.dependencies import dependency_views, task_eligibility
 from backend.app.models import (
     AgentCredential,
+    BranchLease,
     ContextRevision,
     CoordinationDecision,
     GitHubConnection,
@@ -97,6 +99,11 @@ def claim_view(db: Session, claim: TaskClaim) -> dict:
         if claim.acknowledged_context_revision_id
         else None
     )
+    lease = db.exec(
+        select(BranchLease).where(BranchLease.plan_item_id == task.id)
+    ).first()
+    if lease is None:
+        raise HTTPException(409, "Claim branch lease is unavailable.")
     package = context_view(context)
     dependencies = dependency_views(db, task)
     package["upstream_evidence"] = [
@@ -119,6 +126,7 @@ def claim_view(db: Session, claim: TaskClaim) -> dict:
         "work_session_id": claim.work_session_id,
         "branch": claim.branch,
         "worktree": claim.worktree,
+        "branch_lease": branch_lease_view(db, lease),
         "claimed_at": claim.claimed_at,
         "acknowledged_context_revision": (
             acknowledged.revision if acknowledged else None
@@ -395,3 +403,4 @@ def task_detail_view(db: Session, task_id: UUID, workspace_id: int) -> dict:
         ),
         "context_diff": context_diff(db, reassessment),
     }
+    (BranchLease,)
