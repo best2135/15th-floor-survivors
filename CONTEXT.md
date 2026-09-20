@@ -1,5 +1,7 @@
 # Collaborative Codex workspace
 
+> Audience: Contributors, maintainers, and coding agents using canonical terms.
+
 Shared language for coordinating a three-person team and its coding agents.
 
 ## Language

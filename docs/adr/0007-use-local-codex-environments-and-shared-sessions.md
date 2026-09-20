@@ -1,5 +1,7 @@
 # Use local Codex environments and shared collaborative sessions
 
+> Audience: Contributors and maintainers reviewing architectural history.
+
 The product is a collaborative Codex workspace with Prompt sessions and
 Structured delivery. Each member's Windows environment owns Codex App Server,
 provider credentials, files, Git, terminals, and permission decisions. It

@@ -4,7 +4,8 @@ Applies to this repository and its subdirectories only.
 
 ## Before changing code
 
-- Read `docs/spec.md` for the approved scope and acceptance criteria, and `CONTEXT.md` for domain terms.
+- Read `docs/spec.md` for approved behavior, `CONTEXT.md` for domain terms,
+  and `docs/architecture.md` before changing shared boundaries.
 - Inspect the implementation and all callers of the behavior being changed before choosing a fix. Reuse existing code before adding helpers or dependencies.
 - For transition work, read `.agents/skills/transitions-dev/SKILL.md` and use its matching recipe, hooks, and reduced-motion guard. Use transitions-polish when refining existing motion.
 - For UI changes, read `docs/linear-references.md` and ADR 0007. Use T3 Code's project/session composition with the project's neutral Linear-inspired typography, density, scrolling, and motion. Preserve keyboard access and reduced motion.
@@ -61,8 +62,6 @@ See `docs/agents/domain.md`.
 
 ## Current development commands
 
-- Setup, database creation, and environment instructions: `README.md`.
-- Backend: `uv run uvicorn backend.app.main:app --reload`; migrations: `uv run alembic upgrade head`.
-- Backend checks: `uv run ruff check backend tests migrations`, `uv run ruff format --check backend tests migrations`, `uv run ty check backend`, and `uv run pytest`.
-- In `frontend`: `npm run dev`, `npm run typecheck`, `npm run lint`, `npm run build`, and `npm test`.
-- Tests delete data in their dedicated test databases; never override their URLs with a live database.
+- Use `docs/development.md` for current setup, database, run, and verification
+  commands. Tests use dedicated `_test` databases; keep their URLs separate
+  from development and live data.

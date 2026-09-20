@@ -1,0 +1,48 @@
+name: Feature request
+description: Propose a user-visible capability or workflow change.
+title: "Feature: "
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Explain the user problem before the implementation. GitHub is the public planning surface; contributors do not need Linear access.
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem
+      description: Who is blocked, in what situation, and why does the current behavior fail them?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Describe the observable behavior that would solve the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current workaround
+      description: Explain how users handle this today, if they can.
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: Scope and constraints
+      description: Identify affected workflows, integrations, security boundaries, or compatibility requirements.
+  - type: textarea
+    id: verification
+    attributes:
+      label: Acceptance evidence
+      description: What automated check, manual result, or external evidence would show this works?
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched for an existing issue or product decision.
+          required: true
+        - label: This request contains no credentials, private URLs, or personal data.
+          required: true

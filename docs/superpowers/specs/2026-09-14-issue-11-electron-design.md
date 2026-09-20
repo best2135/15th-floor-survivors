@@ -139,7 +139,7 @@ screenshots or logs with secrets removed.
 - `.github/workflows/check.yml`: Windows desktop test/build/package job.
 - `.gitignore`: desktop dependency and build output.
 - `README.md`: concise desktop build and run entry points.
-- `docs/windows-electron-verification.md`: reproducible installation and live
+- `docs/windows-electron.md`: reproducible installation and live
   connector verification checklist.
 
 No backend schema, public API, coordination rule, shared React component, or

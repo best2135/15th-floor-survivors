@@ -1,5 +1,7 @@
 # Windows Electron release verification
 
+> Audience: Windows users and release maintainers.
+
 Use this checklist on a real Windows computer with access to the deployed HTTPS
 workspace. Automated packaging is useful evidence, but it does not replace the
 installation, Credential Manager, Codex CLI, or Codex desktop checks below.
@@ -65,7 +67,7 @@ by an untrusted certificate is a deployment problem, not an Electron setting.
 
 ## Verify Windows Credential Manager and Codex
 
-Follow [the Codex connection guide](codex-connection.md) from the repository
+Follow [the Codex and T3 Code guide](integrations/codex-t3.md) from the repository
 checkout. Use the exact same workspace origin entered in Electron.
 
 1. Run `uv sync --locked`, then run the interactive login command:
@@ -76,6 +78,7 @@ checkout. Use the exact same workspace origin entered in Electron.
 
    Confirm the password prompt does not echo and the command prints only the
    success guidance—not the issued token.
+
 2. Confirm Python keyring can find the credential without printing its value:
 
    ```powershell
@@ -85,6 +88,7 @@ checkout. Use the exact same workspace origin entered in Electron.
    Record only `Stored` or `Missing`. Inspect Windows Credential Manager and
    record that a generic credential exists; do not export or screenshot secret
    fields.
+
 3. Add the MCP connector using the command shown by **Connect Codex** in the
    shared interface. Restart Codex CLI, call `check_connection`, then call
    `report_activity` with a non-sensitive test summary. Confirm the correct
@@ -101,19 +105,19 @@ checkout. Use the exact same workspace origin entered in Electron.
 
 Attach this completed table to the pull request or release record.
 
-| Check | Result | Evidence |
-| --- | --- | --- |
-| Windows installer build and SHA-256 | Not run | Command output and Actions URL |
-| Per-user install without elevation | Not run | Windows version and observation |
-| First launch, secure URL validation, restart | Not run | Observation and redacted screenshot |
-| Browser/Electron workflow parity | Not run | Tested views and outcome |
-| Light/dark, keyboard, reduced motion | Not run | Settings and observed outcome |
-| Offline recovery and retry | Not run | Observed failure/recovery outcome |
-| Credential Manager storage without disclosure | Not run | `Stored` result and observation |
-| Codex CLI connection and activity | Not run | Redacted tool result and UI activity |
-| Codex desktop connection and activity | Not run | Redacted tool result and UI activity |
-| Revoked connector rejects further reports | Not run | Redacted rejection and Unknown state |
+| Check                                         | Result  | Evidence                             |
+| --------------------------------------------- | ------- | ------------------------------------ |
+| Windows installer build and SHA-256           | Not run | Command output and Actions URL       |
+| Per-user install without elevation            | Not run | Windows version and observation      |
+| First launch, secure URL validation, restart  | Not run | Observation and redacted screenshot  |
+| Browser/Electron workflow parity              | Not run | Tested views and outcome             |
+| Light/dark, keyboard, reduced motion          | Not run | Settings and observed outcome        |
+| Offline recovery and retry                    | Not run | Observed failure/recovery outcome    |
+| Credential Manager storage without disclosure | Not run | `Stored` result and observation      |
+| Codex CLI connection and activity             | Not run | Redacted tool result and UI activity |
+| Codex desktop connection and activity         | Not run | Redacted tool result and UI activity |
+| Revoked connector rejects further reports     | Not run | Redacted rejection and Unknown state |
 
-Issue 11 is not release-complete while any required row remains **Not run** or
-failed. Resolve product defects and repeat the affected rows; document external
-environment blockers rather than converting them into passing results.
+A Windows release is not complete while any required row remains **Not run**
+or failed. Resolve product defects and repeat the affected rows. Record genuine
+environment blockers instead of converting them into passing results.

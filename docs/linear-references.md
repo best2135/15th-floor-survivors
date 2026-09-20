@@ -1,5 +1,7 @@
 # Linear interface references
 
+> Audience: UI contributors and maintainers.
+
 The user explicitly wants Linear's typography, interface, animations, transitions, and scrolling as the design reference, while keeping this app's agent-coordination workflow distinct.
 
 ## Primary references

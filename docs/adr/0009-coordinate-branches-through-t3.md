@@ -1,5 +1,7 @@
 # Coordinate branches through T3 and server leases
 
+> Audience: Contributors and maintainers reviewing architectural history.
+
 Use T3 Code's version-pinned VCS RPC for local branch listing, worktree
 creation, status, push, and pull-request operations. Do not run Git from the
 FastAPI service and do not copy T3's Git implementation or unpublished client

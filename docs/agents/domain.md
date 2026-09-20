@@ -1,5 +1,7 @@
 # Domain docs
 
+> Audience: Coding agents maintaining domain documentation.
+
 This repository uses one domain context.
 
 - Read root CONTEXT.md before exploring domain behavior.

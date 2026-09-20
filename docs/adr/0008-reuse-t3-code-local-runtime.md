@@ -1,5 +1,7 @@
 # Reuse T3 Code for the local agent workspace
 
+> Audience: Contributors and maintainers reviewing architectural history.
+
 Use the published, version-pinned T3 Code server and its complete local web
 interface for Codex execution, provider threads, terminals, Git, worktrees,
 diffs, checkpoints, and pull-request tooling. Embed that interface as a local
