@@ -41,7 +41,7 @@ commands, and multi-repository sessions remain in T3 or deferred.
 
 A branch lease belongs to one deliverable:
 
-- a Structured task claim; or
+- a Structured plan task; or
 - the first approved workspace-write prompt request in a Prompt session.
 
 Read-only requests do not acquire a branch. Promotion from Prompt to Structured
@@ -66,13 +66,15 @@ team works on Windows.
 Add one `BranchLease` SQLModel table. It contains:
 
 - workspace, repository identity, display branch, and normalized branch;
-- exactly one nullable deliverable reference: `task_claim_id` or
+- exactly one nullable deliverable reference: `plan_item_id` or
   `prompt_request_id`;
 - owner member and confirmed local environment;
 - base branch and base commit;
 - last confirmed head commit;
 - ahead and behind counts;
 - lifecycle status;
+- optional pending branch, owner request, and coordinator approval for an
+  audited move;
 - freshness timestamp and last recoverable error;
 - created, confirmed, updated, and closed timestamps.
 
@@ -84,7 +86,9 @@ The lifecycle is:
 states. `reserved`, `active`, `needs_attention`, `reassigned`, and `review` are
 open states; `merged` and `abandoned` are closed. A partial unique PostgreSQL
 index on workspace, repository, and lower-cased branch prevents more than one
-open lease. A check constraint requires exactly one deliverable reference.
+open lease. A second partial unique index reserves a pending move target before
+the owner changes their local checkout. A check constraint requires exactly
+one deliverable reference.
 Existing `TaskClaim.branch`, `TaskClaim.worktree`, and review-handoff fields
 remain as legacy historical evidence while the lease becomes authoritative for
 current ownership. New APIs never accept or persist a local worktree path.
@@ -115,15 +119,15 @@ constraints decide races even when two browsers submit simultaneously. A
 cached or disconnected client cannot acquire, move, publish, or close a lease.
 
 The existing claim endpoint stops accepting arbitrary branch/worktree strings.
-For Structured delivery it creates the task claim and its suggested reserved
-lease in the same transaction. The legacy claim fields receive server-generated
-logical evidence rather than a client-supplied filesystem path. For Prompt
+For Structured delivery it creates or reuses the task's suggested reserved
+lease in the claim transaction. The legacy claim fields receive
+server-generated logical evidence rather than a client-supplied filesystem path. For Prompt
 delivery the owner approves the request first, then reserves and confirms a
 lease before a T3 write attempt can start. Existing sessions and claims are not
 backfilled speculatively; they acquire a lease only before their next write.
 
 When a Prompt deliverable is promoted, the server retargets the same lease from
-its prompt request to the resulting Structured task claim in one transaction
+its prompt request to the selected Structured plan task in one transaction
 and appends a provenance event. The lease never has two deliverable references
 at once, and no second writer is created during promotion. If the approved
 plan contains multiple tasks, the coordinator selects the one continuation
