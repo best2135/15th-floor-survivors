@@ -6,6 +6,11 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import Coordinator, CurrentMember, Db
+from backend.app.branch_leases import (
+    branch_lease_view,
+    evidence_is_fresh,
+    prompt_lease,
+)
 from backend.app.core.usage import usage_state
 from backend.app.models import (
     AgentPermissionRequest,
@@ -147,6 +152,7 @@ def prompt_view(db: Session, prompt: PromptRequest) -> dict:
         .where(PromptAttempt.prompt_request_id == prompt.id)
         .order_by(col(PromptAttempt.number))
     ).all()
+    lease = prompt_lease(db, prompt.id)
     return {
         "id": prompt.id,
         "request_key": prompt.request_key,
@@ -158,6 +164,7 @@ def prompt_view(db: Session, prompt: PromptRequest) -> dict:
         "created_at": prompt.created_at,
         "decided_at": prompt.decided_at,
         "attempts": attempts,
+        "branch_lease": branch_lease_view(db, lease) if lease else None,
     }
 
 
@@ -673,6 +680,18 @@ def start_t3_prompt(
         return t3_start_view(prompt, existing)
     if prompt.status != "approved":
         raise HTTPException(409, "Approve this prompt before T3 starts it.")
+    if prompt.permission_mode == "workspace_write":
+        lease = prompt_lease(db, prompt.id)
+        if (
+            lease is None
+            or lease.owner_member_id != member.id
+            or lease.status != "active"
+            or not evidence_is_fresh(lease)
+        ):
+            raise HTTPException(
+                409,
+                "Confirm a fresh branch checkout before T3 starts this write.",
+            )
     require_usage_capacity(db, member.id)
     db.exec(
         select(Member).where(Member.id == member.id).with_for_update()

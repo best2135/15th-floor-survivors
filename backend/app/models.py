@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import re
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
@@ -1217,6 +1219,7 @@ class PromptRequestView(SQLModel):
     created_at: datetime
     decided_at: datetime | None
     attempts: list[PromptAttemptView]
+    branch_lease: BranchLeaseView | None
 
 
 class IdeaView(SQLModel):
@@ -1711,6 +1714,11 @@ class PlanSubmission(PlanContent):
 
 class PlanEdit(PlanContent):
     revision: int = Field(ge=1)
+
+
+class PlanApprovalInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    continuation_task_id: UUID | None = None
 
 
 class PlanItemView(SQLModel):

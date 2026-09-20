@@ -13,6 +13,7 @@ from backend.app.models import (
     ReviewHandoff,
     TaskClaim,
 )
+from tests.scenarios import connect_test_github
 
 API_KEY = "lin_api_test_key_with_enough_characters"
 INSPECTION = {
@@ -75,6 +76,8 @@ def setup_team() -> tuple[TestClient, TestClient, TestClient, list[dict]]:
         assert joined.status_code == 201
         clients.append(client)
     members = coordinator.get("/api/workspace").json()["members"]
+    drew = next(member for member in members if member["name"] == "Drew")
+    connect_test_github(drew["id"])
     return coordinator, clients[0], clients[1], members
 
 
@@ -182,6 +185,109 @@ def test_linear_connection_maps_every_member_and_hides_key(monkeypatch):
     with Session(engine) as db:
         record = db.exec(select(LinearConnection)).one()
         assert API_KEY not in record.api_key_ciphertext
+
+
+def test_promoted_prompt_branch_retargets_to_selected_task(monkeypatch):
+    coordinator, _, _, members = setup_team()
+    connect_linear(coordinator, members, monkeypatch)
+    drew = next(member for member in members if member["name"] == "Drew")
+    room = coordinator.post(
+        "/api/collaboration-sessions",
+        json={
+            "session_key": "promoted-branch-room",
+            "title": "Promoted branch",
+            "workflow": "prompt",
+            "permission_mode": "workspace_write",
+            "participant_ids": [drew["id"]],
+        },
+    ).json()
+    session_id = room["session"]["id"]
+    prompt = coordinator.post(
+        f"/api/collaboration-sessions/{session_id}/prompt-requests",
+        json={
+            "request_key": "promoted-branch-prompt",
+            "target_member_id": drew["id"],
+            "prompt": "Start the shared implementation branch.",
+            "permission_mode": "workspace_write",
+        },
+    ).json()
+    coordinator.post(f"/api/prompt-requests/{prompt['id']}/approve")
+    lease = coordinator.post(
+        f"/api/prompt-requests/{prompt['id']}/branch-lease",
+        json={
+            "reservation_key": "promoted-branch-reservation",
+            "branch": "codex/promoted-branch",
+        },
+    ).json()
+    coordinator.post(
+        f"/api/branch-leases/{lease['id']}/confirm",
+        json={
+            "confirmation_key": "promoted-branch-confirmation",
+            "environment_key": "t3-environment-drew",
+            "base_commit": "a" * 40,
+            "head_commit": "b" * 40,
+            "ahead_count": 1,
+            "behind_count": 0,
+            "clean": True,
+        },
+    )
+    coordinator.post(f"/api/prompt-requests/{prompt['id']}/cancel")
+    detail = coordinator.get(
+        f"/api/collaboration-sessions/{session_id}"
+    ).json()
+    prompt_event_id = next(
+        event["id"]
+        for event in detail["events"]
+        if event["kind"] == "prompt_request"
+    )
+    promoted = coordinator.post(
+        f"/api/collaboration-sessions/{session_id}/promote",
+        json={"event_ids": [prompt_event_id], "idea_ids": []},
+    )
+    assert promoted.status_code == 200
+
+    monkeypatch.setattr(
+        "backend.app.plan_sync.create_issue",
+        lambda *_args: {
+            "id": "linear-promoted-branch",
+            "identifier": "PRO-1",
+            "url": "https://linear.app/product/issue/PRO-1",
+        },
+    )
+    agent = agent_client(coordinator)
+    proposal = agent.post(
+        "/api/agent/plans",
+        json={
+            "submission_key": "promoted-branch-plan",
+            "collaboration_session_id": session_id,
+            "title": "Promoted branch plan",
+            "tasks": [
+                {
+                    "key": "continue-promoted-branch",
+                    "title": "Continue promoted branch",
+                    "description": "Continue the approved Prompt work.",
+                    "acceptance_criteria": ["Branch provenance is retained."],
+                    "suggested_owner_member_id": drew["id"],
+                    "owner_rationale": "Owns the Prompt branch.",
+                    "context": "Continue the existing implementation.",
+                    "contracts": [],
+                    "dependencies": [],
+                }
+            ],
+        },
+    ).json()
+    task_id = proposal["tasks"][0]["id"]
+    missing = coordinator.post(f"/api/plans/{proposal['id']}/approve")
+    assert missing.status_code == 422
+    approved = coordinator.post(
+        f"/api/plans/{proposal['id']}/approve",
+        json={"continuation_task_id": task_id},
+    )
+    assert approved.status_code == 200, approved.text
+    leases = coordinator.get("/api/branch-leases").json()
+    assert leases[0]["id"] == lease["id"]
+    assert leases[0]["plan_item_id"] == task_id
+    assert leases[0]["prompt_request_id"] is None
 
 
 def test_agent_submits_draft_and_only_coordinator_approves(monkeypatch):
@@ -537,11 +643,7 @@ def test_dependencies_block_release_and_allow_coordinator_early_start(
     ]
     foundation = coordinator_agent.post(
         f"/api/agent/work-sessions/{sessions['Drew']}/claims",
-        json={
-            "task_id": by_key["foundation"]["id"],
-            "branch": "codex/foundation",
-            "worktree": ".worktrees/foundation",
-        },
+        json={"task_id": by_key["foundation"]["id"]},
     ).json()
     with Session(engine) as db:
         parallel_claim = db.get(TaskClaim, UUID(parallel["id"]))

@@ -24,6 +24,7 @@ from backend.app.models import (
     BranchMoveApprovalInput,
     BranchMoveRequestInput,
     BranchReservationInput,
+    CollaborationSession,
     PromptRequest,
 )
 
@@ -57,6 +58,11 @@ def reserve_prompt_lease(
     ).first()
     if prompt is None:
         raise HTTPException(404, "Prompt request not found for this owner.")
+    db.exec(
+        select(CollaborationSession)
+        .where(CollaborationSession.id == prompt.session_id)
+        .with_for_update()
+    ).one()
     lease = reserve_prompt_branch(db, prompt, member, data)
     db.commit()
     db.refresh(lease)

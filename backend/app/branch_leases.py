@@ -122,8 +122,24 @@ def owned_lease(
 
 
 def prompt_lease(db: Session, prompt_id: UUID) -> BranchLease | None:
-    return db.exec(
+    direct = db.exec(
         select(BranchLease).where(BranchLease.prompt_request_id == prompt_id)
+    ).first()
+    if direct is not None:
+        return direct
+    prompt = db.get(PromptRequest, prompt_id)
+    if prompt is None:
+        return None
+    return db.exec(
+        select(BranchLease)
+        .join(
+            PromptRequest,
+            col(BranchLease.prompt_request_id) == col(PromptRequest.id),
+        )
+        .where(
+            PromptRequest.session_id == prompt.session_id,
+            col(BranchLease.status).in_(OPEN_BRANCH_STATUSES),
+        )
     ).first()
 
 
@@ -148,6 +164,17 @@ def reserve_prompt_branch(
             409, "Approve this prompt before choosing a branch."
         )
     connection = workspace_repository(db, member.workspace_id)
+    existing = prompt_lease(db, prompt.id)
+    if existing is not None:
+        if (
+            existing.owner_member_id != member.id
+            or existing.normalized_branch != normalize_branch(data.branch)
+        ):
+            raise HTTPException(
+                409,
+                "This Prompt session already uses another owned branch.",
+            )
+        return existing
     return reserve_branch(
         db,
         workspace_id=member.workspace_id,
