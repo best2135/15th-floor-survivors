@@ -49,6 +49,41 @@ export type SessionEvent = {
   created_at: string;
 };
 
+export type BranchLease = {
+  id: string;
+  repository: string;
+  branch: string;
+  plan_item_id: string | null;
+  prompt_request_id: string | null;
+  owner: Member;
+  environment_key: string | null;
+  base_branch: string;
+  base_commit: string | null;
+  head_commit: string | null;
+  ahead_count: number;
+  behind_count: number;
+  working_tree_clean: boolean;
+  run_active: boolean;
+  status:
+    | "reserved"
+    | "active"
+    | "review"
+    | "merged"
+    | "needs_attention"
+    | "reassigned"
+    | "abandoned";
+  pending_branch: string | null;
+  move_requested_by_id: string | null;
+  move_approved_by_id: string | null;
+  move_request_key: string | null;
+  last_error: string | null;
+  freshness_at: string | null;
+  created_at: string;
+  confirmed_at: string | null;
+  updated_at: string;
+  closed_at: string | null;
+};
+
 export type PromptRequest = {
   id: string;
   request_key: string;
@@ -94,6 +129,7 @@ export type PromptRequest = {
     started_at: string;
     completed_at: string | null;
   }[];
+  branch_lease: BranchLease | null;
 };
 
 export type SessionIdea = {
@@ -178,6 +214,7 @@ export type ClaimSummary = {
   work_session_id: string;
   branch: string;
   worktree: string;
+  branch_lease: BranchLease | null;
   claimed_at: string;
   acknowledged_context_revision: number | null;
   activity: {

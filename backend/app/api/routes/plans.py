@@ -11,6 +11,7 @@ from backend.app.integrations.linear import (
     inspect_workspace,
 )
 from backend.app.models import (
+    BranchLease,
     CollaborationSession,
     ContextRevision,
     DependencySyncOperation,
@@ -21,12 +22,14 @@ from backend.app.models import (
     LinearInspectionView,
     LinearMemberMapping,
     Member,
+    PlanApprovalInput,
     PlanContent,
     PlanEdit,
     PlanItem,
     PlanProposal,
     PlanSubmission,
     PlanView,
+    PromptRequest,
     SessionPromotion,
     SyncOperation,
     Workspace,
@@ -394,7 +397,12 @@ def edit_plan(
 
 
 @router.post("/api/plans/{proposal_id}/approve", response_model=PlanView)
-def approve_plan(proposal_id: UUID, coordinator: Coordinator, db: Db):
+def approve_plan(
+    proposal_id: UUID,
+    coordinator: Coordinator,
+    db: Db,
+    data: PlanApprovalInput | None = None,
+):
     db.exec(
         select(Workspace)
         .where(Workspace.id == coordinator.workspace_id)
@@ -423,6 +431,53 @@ def approve_plan(proposal_id: UUID, coordinator: Coordinator, db: Db):
             for item in items
         ):
             raise HTTPException(409, "Map every task owner before approval.")
+        continuation_lease = None
+        if proposal.collaboration_session_id is not None:
+            continuation_lease = db.exec(
+                select(BranchLease)
+                .join(
+                    PromptRequest,
+                    col(BranchLease.prompt_request_id)
+                    == col(PromptRequest.id),
+                )
+                .where(
+                    PromptRequest.session_id
+                    == proposal.collaboration_session_id,
+                    col(BranchLease.status).in_(
+                        [
+                            "reserved",
+                            "active",
+                            "review",
+                            "needs_attention",
+                            "reassigned",
+                        ]
+                    ),
+                )
+                .with_for_update()
+            ).first()
+        if continuation_lease is not None:
+            continuation_task_id = data.continuation_task_id if data else None
+            continuation_task = next(
+                (item for item in items if item.id == continuation_task_id),
+                None,
+            )
+            if continuation_task is None:
+                raise HTTPException(
+                    422,
+                    "Choose which approved task continues the Prompt branch.",
+                )
+            if (
+                continuation_task.suggested_owner_member_id
+                != continuation_lease.owner_member_id
+            ):
+                raise HTTPException(
+                    409,
+                    "The continuation task must retain the branch owner.",
+                )
+            continuation_lease.prompt_request_id = None
+            continuation_lease.plan_item_id = continuation_task.id
+            continuation_lease.updated_at = now()
+            db.add(continuation_lease)
         proposal.status = "approved"
         proposal.approved_revision = proposal.revision
         proposal.approved_by_id = coordinator.id

@@ -311,6 +311,7 @@ export default function App() {
         taskId={selectedTaskId}
         members={workspace.members}
         coordinator={coordinator}
+        currentMemberId={workspace.current_member.id}
         onChanged={refresh}
         onClose={() => setSelectedTaskId(null)}
       />

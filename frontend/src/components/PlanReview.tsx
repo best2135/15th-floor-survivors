@@ -21,7 +21,11 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { GitHubSetup } from "@/components/GitHubSetup";
 import { api } from "@/lib/api";
-import type { Member } from "@/lib/contracts";
+import type {
+  BranchLease,
+  CollaborationSession,
+  Member,
+} from "@/lib/contracts";
 
 type LinearUser = Member;
 type LinearTeam = { id: string; name: string; members: LinearUser[] };
@@ -54,6 +58,7 @@ type PlanTask = {
 
 type Plan = {
   id: string;
+  collaboration_session_id: string | null;
   title: string;
   status: "draft" | "approved";
   revision: number;
@@ -106,6 +111,9 @@ export function PlanReview({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [continuationLease, setContinuationLease] =
+    useState<BranchLease | null>(null);
+  const [continuationTaskId, setContinuationTaskId] = useState("");
 
   async function refresh() {
     const [nextConnection, nextPlans] = await Promise.all([
@@ -127,6 +135,34 @@ export function PlanReview({
       .catch((reason: Error) => setError(reason.message))
       .finally(() => setLoading(false));
   }, [refreshVersion]);
+
+  useEffect(() => {
+    if (!draft?.collaboration_session_id || draft.status !== "draft") {
+      setContinuationLease(null);
+      setContinuationTaskId("");
+      return;
+    }
+    api<CollaborationSession>(
+      `/collaboration-sessions/${draft.collaboration_session_id}`,
+    )
+      .then((session) => {
+        const lease = session.prompt_requests.find(
+          (prompt) => prompt.branch_lease,
+        )?.branch_lease;
+        setContinuationLease(lease || null);
+        setContinuationTaskId(
+          lease
+            ? draft.tasks.find(
+                (task) => task.suggested_owner_member_id === lease.owner.id,
+              )?.id || ""
+            : "",
+        );
+      })
+      .catch(() => {
+        setContinuationLease(null);
+        setContinuationTaskId("");
+      });
+  }, [draft?.id, draft?.collaboration_session_id, draft?.status]);
 
   function selectTeam(id: string) {
     const team = teams.find((candidate) => candidate.id === id);
@@ -233,7 +269,13 @@ export function PlanReview({
     setBusy(true);
     setError("");
     try {
-      const updated = await api<Plan>(`/plans/${draft.id}/${path}`, "POST");
+      const updated = await api<Plan>(
+        `/plans/${draft.id}/${path}`,
+        "POST",
+        path === "approve" && continuationLease
+          ? { continuation_task_id: continuationTaskId }
+          : {},
+      );
       storePlan(updated);
     } catch (reason) {
       setError((reason as Error).message);
@@ -602,6 +644,30 @@ export function PlanReview({
                 <div className="plan-actions">
                   {draft.status === "draft" ? (
                     <>
+                      {continuationLease && (
+                        <Select
+                          value={continuationTaskId}
+                          onValueChange={setContinuationTaskId}
+                        >
+                          <SelectTrigger aria-label="Prompt branch continuation task">
+                            <SelectValue placeholder="Choose continuation task" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {draft.tasks
+                              .filter(
+                                (task) =>
+                                  task.suggested_owner_member_id ===
+                                  continuationLease.owner.id,
+                              )
+                              .map((task) => (
+                                <SelectItem key={task.id} value={task.id}>
+                                  Continue {continuationLease.branch} in{" "}
+                                  {task.title}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                       <Button
                         variant="secondary"
                         disabled={busy}
@@ -611,7 +677,11 @@ export function PlanReview({
                         Save changes
                       </Button>
                       <Button
-                        disabled={busy || !connection?.connected}
+                        disabled={
+                          busy ||
+                          !connection?.connected ||
+                          (Boolean(continuationLease) && !continuationTaskId)
+                        }
                         onClick={() => publish("approve")}
                       >
                         Approve and publish

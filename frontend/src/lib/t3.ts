@@ -2,6 +2,7 @@ export type T3Project = {
   id: string;
   title: string;
   repository: string | null;
+  workspaceRoot: string | null;
 };
 
 type T3TurnState = "running" | "interrupted" | "completed" | "error";
@@ -26,6 +27,9 @@ export type T3Thread = {
   projectId: string;
   title: string;
   interactionMode: "default" | "plan";
+  branch: string | null;
+  hasWorktree: boolean;
+  worktreePath: string | null;
   latestTurn: {
     turnId: string;
     state: T3TurnState;
@@ -76,7 +80,13 @@ function projects(value: unknown): T3Project[] {
         : identity && typeof identity.canonicalKey === "string"
           ? identity.canonicalKey.split("/").slice(-2).join("/").toLowerCase()
           : null;
-    return { id: item.id, title: item.title, repository };
+    return {
+      id: item.id,
+      title: item.title,
+      repository,
+      workspaceRoot:
+        typeof item.workspaceRoot === "string" ? item.workspaceRoot : null,
+    };
   });
 }
 
@@ -182,6 +192,10 @@ function threads(value: unknown): T3Thread[] {
       projectId: item.projectId,
       title: item.title,
       interactionMode: item.interactionMode as T3Thread["interactionMode"],
+      branch: typeof item.branch === "string" ? item.branch : null,
+      hasWorktree: typeof item.worktreePath === "string",
+      worktreePath:
+        typeof item.worktreePath === "string" ? item.worktreePath : null,
       latestTurn,
       checkpoints,
       pendingApprovals: [...pendingApprovals.values()],

@@ -34,6 +34,18 @@ def test_repository_pull_request_and_evidence_shapes(monkeypatch):
                 "checks": [{"context": "test"}],
             }
         },
+        "/repos/example/project/branches?per_page=100": [
+            {
+                "name": "main",
+                "protected": True,
+                "commit": {"sha": "b" * 40},
+            },
+            {
+                "name": "codex/branch-picker",
+                "protected": False,
+                "commit": {"sha": head},
+            },
+        ],
         "/repos/example/project/pulls/7": {
             "id": 700,
             "html_url": "https://github.com/example/project/pull/7",
@@ -96,6 +108,21 @@ def test_repository_pull_request_and_evidence_shapes(monkeypatch):
     assert [item["login"] for item in inspection["collaborators"]] == [
         "drew",
         "alice",
+    ]
+    branches = github.list_branches("github-token", "example/project", "main")
+    assert branches == [
+        {
+            "name": "main",
+            "sha": "b" * 40,
+            "protected": True,
+            "default": True,
+        },
+        {
+            "name": "codex/branch-picker",
+            "sha": head,
+            "protected": False,
+            "default": False,
+        },
     ]
     pull = github.pull_request("github-token", "example/project", 7)
     assert pull["head_branch"] == "feat/review"

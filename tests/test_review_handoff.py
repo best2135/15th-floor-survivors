@@ -37,6 +37,8 @@ def test_review_handoff_merge_evidence_and_policy(monkeypatch):
     from backend.app import review_handoffs as reviews
     from backend.app.api.routes import github
 
+    monkeypatch.setattr(reviews, "delete_branch", lambda *_args: None)
+
     scenario = ready_claims(monkeypatch)
     human = scenario.coordinator
     alice = scenario.teammate
@@ -233,6 +235,13 @@ def test_review_handoff_merge_evidence_and_policy(monkeypatch):
     assert merged.json()["policy_status"] == "compliant"
     assert merged.json()["linear_sync_state"] == "synced"
     assert completed == ["linear-reports-api"]
+    merged_lease = next(
+        lease
+        for lease in human.get("/api/branch-leases").json()
+        if lease["plan_item_id"] == claims["Drew"]["task"]["id"]
+    )
+    assert merged_lease["status"] == "merged"
+    assert merged_lease["closed_at"] == "2026-09-11T09:00:00Z"
 
     alice_pull = {
         **pull_state,

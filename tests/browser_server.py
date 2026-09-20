@@ -34,7 +34,7 @@ os.execv(
         sys.executable,
         "-m",
         "uvicorn",
-        "backend.app.main:app",
+        "tests.browser_app:app",
         "--host",
         "127.0.0.1",
         "--port",

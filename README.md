@@ -81,6 +81,7 @@ In `frontend`:
 npm run typecheck
 npm run lint
 npm run build
+npm run test:unit
 npx playwright install chromium
 npm test
 ```
@@ -115,6 +116,13 @@ npx t3@0.0.40 --port 41235
 The environment URL is stored in that browser only. T3 owns the private Codex
 threads, terminal, Git, worktrees, checkpoints, diffs, and pull-request tools;
 the FastAPI service cannot read the embedded origin.
+
+Workspace-write requests reserve a branch before they run. Choose an existing
+unclaimed branch or accept the suggested `codex/<work-id>-<slug>` name, then
+open Agent workspace to create and confirm its isolated T3 worktree. Default,
+stale, dirty, conflicting, and another member's leased branches remain blocked.
+Push and PR actions execute locally through T3; the shared service stores only
+normalized branch and commit evidence.
 
 From a shared Session, choose **Open agent workspace**. To list and link that
 Session to one of the member's existing T3 threads, issue a local scoped token

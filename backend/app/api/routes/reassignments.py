@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import Coordinator, Db
+from backend.app.branch_leases import transfer_task_lease
 from backend.app.core.security import decrypt_provider_secret
 from backend.app.integrations.linear import (
     LinearAPIError,
@@ -91,6 +92,7 @@ def finish_reassignment(
         task.suggested_owner_member_id = reassignment.new_owner_member_id
         task.owner_rationale = "Reassigned by the coordinator."
         db.add(task)
+    transfer_task_lease(db, task.id, reassignment.new_owner_member_id)
     latest.valid = False
     db.add(latest)
     pending_marker = f"Reassignment pending: {reassignment.unfinished_work}"

@@ -7,9 +7,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
+from backend.app.branch_leases import evidence_is_fresh, task_lease
 from backend.app.core.security import decrypt_provider_secret
 from backend.app.integrations.github import (
     GitHubAPIError,
+    delete_branch,
     inspect_repository,
     pull_request,
     pull_request_evidence,
@@ -108,6 +110,16 @@ def submit_review_handoff(
         return handoff_view(db, existing), False
     if claim.status != "active":
         raise HTTPException(409, "Only an active claim can enter review.")
+    lease = task_lease(db, task.id)
+    if (
+        lease is None
+        or lease.owner_member_id != claim.member_id
+        or lease.status != "active"
+        or not evidence_is_fresh(lease)
+    ):
+        raise HTTPException(
+            409, "Confirm fresh branch evidence before review."
+        )
     if (
         not context.valid
         or claim.acknowledged_context_revision_id != context.id
@@ -136,9 +148,12 @@ def submit_review_handoff(
         raise HTTPException(
             409, "The task owner must author the pull request."
         )
-    if pull["head_branch"] != claim.branch:
+    if (
+        pull["head_branch"] != lease.branch
+        or pull["head_sha"].casefold() != (lease.head_commit or "").casefold()
+    ):
         raise HTTPException(
-            409, "The pull request must use the claimed branch."
+            409, "The pull request must match the confirmed branch head."
         )
     if pull["draft"] or pull["state"] != "open" or pull["merged"]:
         raise HTTPException(409, "Submit an open, non-draft pull request.")
@@ -169,10 +184,13 @@ def submit_review_handoff(
         verification_evidence=data.verification_evidence,
     )
     claim.status = "released"
+    lease.status = "review"
+    lease.updated_at = now()
     session.summary = f"Awaiting review: PR #{handoff.pull_number}."
     session.last_reported_at = now()
     db.add(handoff)
     db.add(claim)
+    db.add(lease)
     db.add(session)
     try:
         db.commit()
@@ -272,6 +290,9 @@ def refresh_review_handoff(
     linear = db.get(LinearConnection, workspace_id)
     if claim is None or task is None or connection is None:
         raise HTTPException(409, "Review handoff records are incomplete.")
+    lease = task_lease(db, task.id)
+    if lease is None:
+        raise HTTPException(409, "Review branch lease is unavailable.")
     current_context = db.exec(
         select(ContextRevision)
         .where(ContextRevision.plan_item_id == task.id)
@@ -358,11 +379,25 @@ def refresh_review_handoff(
         handoff.merged_at = parsed_merged_at
         handoff.merge_commit_sha = merge_sha
         handoff.policy_status = "violation" if violations else "compliant"
+        lease.status = "merged"
+        lease.head_commit = pull["head_sha"].casefold()
+        lease.closed_at = parsed_merged_at
+        lease.updated_at = now()
         if handoff.linear_sync_state != "synced":
             handoff.linear_sync_state = "pending"
             handoff.last_error = None
     db.add(handoff)
+    db.add(lease)
     db.commit()
+    if handoff.status == "merged":
+        try:
+            delete_branch(token, connection.repository, lease.branch)
+        except GitHubAPIError:
+            lease.last_error = "GitHub could not delete the merged branch."
+        else:
+            lease.last_error = None
+        db.add(lease)
+        db.commit()
     if handoff.status != "merged" or handoff.linear_sync_state == "synced":
         return handoff_view(db, handoff)
     if linear is None or task.linear_issue_id is None:

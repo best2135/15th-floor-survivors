@@ -4,7 +4,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from tests.scenarios import setup_coordinator
+from tests.scenarios import connect_test_github, setup_coordinator
 
 
 def join_member(coordinator: TestClient, name: str) -> TestClient:
@@ -23,6 +23,36 @@ def join_member(coordinator: TestClient, name: str) -> TestClient:
     )
     assert response.status_code == 201
     return client
+
+
+def activate_prompt_branch(
+    client: TestClient,
+    prompt_id: str,
+    suffix: str,
+) -> dict:
+    reserved = client.post(
+        f"/api/prompt-requests/{prompt_id}/branch-lease",
+        json={
+            "reservation_key": f"reserve-{suffix}",
+            "branch": f"codex/{suffix}",
+        },
+    )
+    assert reserved.status_code == 200, reserved.text
+    lease = reserved.json()
+    confirmed = client.post(
+        f"/api/branch-leases/{lease['id']}/confirm",
+        json={
+            "confirmation_key": f"confirm-{suffix}",
+            "environment_key": "t3-environment-alice",
+            "base_commit": "a" * 40,
+            "head_commit": "b" * 40,
+            "ahead_count": 1,
+            "behind_count": 0,
+            "clean": True,
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    return confirmed.json()
 
 
 def test_shared_session_messages_prompts_and_internal_ideas():
@@ -257,6 +287,7 @@ def test_structured_session_rejects_agent_prompts():
 def test_owner_dispatches_an_approved_prompt_to_t3_once():
     workspace = setup_coordinator()
     coordinator = workspace.coordinator
+    connect_test_github(workspace.member["id"])
     alice = join_member(coordinator, "Alice")
     members = coordinator.get("/api/workspace").json()["members"]
     member_ids = {member["name"]: member["id"] for member in members}
@@ -287,6 +318,10 @@ def test_owner_dispatches_an_approved_prompt_to_t3_once():
         alice.post(f"/api/prompt-requests/{prompt['id']}/approve").status_code
         == 200
     )
+    missing_branch = alice.post(start_url, json=start_payload)
+    assert missing_branch.status_code == 409
+    assert "branch" in missing_branch.json()["detail"].lower()
+    activate_prompt_branch(alice, prompt["id"], "t3-dispatch")
     started = alice.post(start_url, json=start_payload)
     assert started.status_code == 200, started.text
     assert started.json()["status"] == "starting"

@@ -38,6 +38,31 @@ def get(token: str, path: str, *, allow_unavailable: bool = False) -> Any:
         raise GitHubAPIError("GitHub could not confirm the request.") from None
 
 
+def delete(token: str, path: str, *, allow_missing: bool = False) -> None:
+    try:
+        response = httpx.delete(
+            f"{GITHUB_API_URL}{path}",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            },
+            timeout=15,
+        )
+        if allow_missing and response.status_code == 404:
+            return
+        response.raise_for_status()
+    except httpx.HTTPError:
+        raise GitHubAPIError("GitHub could not confirm the request.") from None
+
+
+def delete_branch(token: str, repository: str, branch: str) -> None:
+    ref = quote(branch, safe="")
+    delete(
+        token, f"/repos/{repository}/git/refs/heads/{ref}", allow_missing=True
+    )
+
+
 def required_string(value: Any, name: str) -> str:
     result = value.get(name) if isinstance(value, dict) else None
     if not isinstance(result, str) or not result:
@@ -127,6 +152,36 @@ def inspect_repository(token: str, repository: str) -> dict[str, Any]:
         },
         "collaborators": clean_collaborators,
     }
+
+
+def list_branches(
+    token: str,
+    repository: str,
+    default_branch: str,
+) -> list[dict[str, object]]:
+    values = get(token, f"/repos/{repository}/branches?per_page=100")
+    if not isinstance(values, list):
+        raise GitHubAPIError("GitHub returned invalid branch data.")
+    branches: list[dict[str, object]] = []
+    for value in values:
+        commit = value.get("commit") if isinstance(value, dict) else None
+        if not isinstance(value, dict) or not isinstance(commit, dict):
+            raise GitHubAPIError("GitHub returned invalid branch data.")
+        name = required_string(value, "name")
+        sha = required_string(commit, "sha")
+        if len(sha) != 40 or any(
+            char not in "0123456789abcdefABCDEF" for char in sha
+        ):
+            raise GitHubAPIError("GitHub returned invalid branch data.")
+        branches.append(
+            {
+                "name": name,
+                "sha": sha.casefold(),
+                "protected": bool(value.get("protected")),
+                "default": name.casefold() == default_branch.casefold(),
+            }
+        )
+    return branches
 
 
 def pull_request(token: str, repository: str, number: int) -> dict[str, Any]:

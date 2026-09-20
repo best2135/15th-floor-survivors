@@ -29,7 +29,8 @@ Applies to this repository and its subdirectories only.
 - Keep `backend/app/main.py` limited to application assembly. Put routes in `api/routes`, shared request dependencies in `api/deps.py`, configuration/database/security in `core`, and SQLModel tables and schemas in `models.py`.
 - Keep one backend application. Use direct SQLModel queries and ordinary functions; add a shared abstraction only when actual callers need it.
 - Make the smallest complete change for the assigned task. Keep unrelated refactors out of its diff and comments limited to non-obvious reasons or constraints.
-- Keep session commands, prompt approvals, task claims, context revisions, and ownership checks authoritative on the server. Use append-only ordering, database transactions, and constraints for concurrency correctness.
+- Keep session commands, prompt approvals, task claims, branch leases, context revisions, and ownership checks authoritative on the server. Use append-only ordering, database transactions, and constraints for concurrency correctness.
+- T3 performs Git operations locally. Never persist local paths, credentials, or raw Git output in the shared service.
 - API and MCP entry points must enforce the same coordination rules. Validate external input and keep credentials out of source, context packages, and logs.
 - Use isolated branches/worktrees for implementation tasks. Make changes to shared contracts explicit and coordinate their impact on active work.
 - Agents report readiness for review; GitHub provides merge evidence. Preserve the distinction between reported progress, confirmed state, and unknown state.

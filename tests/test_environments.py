@@ -9,7 +9,7 @@ from backend.app.core.db import engine
 from backend.app.main import app
 from backend.app.models import EnvironmentPairing, LocalEnvironment, now
 from backend.usage_reporter import normalize_usage
-from tests.scenarios import setup_coordinator
+from tests.scenarios import connect_test_github, setup_coordinator
 from tests.test_sessions import join_member
 
 
@@ -186,6 +186,7 @@ def test_fresh_exhausted_usage_blocks_new_prompt_work():
     workspace = setup_coordinator()
     coordinator = workspace.coordinator
     member = coordinator.get("/api/workspace").json()["current_member"]
+    connect_test_github(member["id"])
     pairing = coordinator.post("/api/environments/pairing-codes").json()
     environment_id = str(uuid4())
     paired = TestClient(app, headers={"X-Requested-With": "workspace"}).post(
@@ -258,6 +259,28 @@ def test_fresh_exhausted_usage_blocks_new_prompt_work():
     assert (
         coordinator.post(
             f"/api/prompt-requests/{prompt['id']}/approve"
+        ).status_code
+        == 200
+    )
+    lease = coordinator.post(
+        f"/api/prompt-requests/{prompt['id']}/branch-lease",
+        json={
+            "reservation_key": "usage-branch-reservation",
+            "branch": "codex/usage-branch",
+        },
+    ).json()
+    assert (
+        coordinator.post(
+            f"/api/branch-leases/{lease['id']}/confirm",
+            json={
+                "confirmation_key": "usage-branch-confirmation",
+                "environment_key": environment_id,
+                "base_commit": "a" * 40,
+                "head_commit": "b" * 40,
+                "ahead_count": 1,
+                "behind_count": 0,
+                "clean": True,
+            },
         ).status_code
         == 200
     )

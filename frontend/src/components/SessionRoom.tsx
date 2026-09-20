@@ -3,6 +3,7 @@ import {
   Bot,
   Check,
   ChevronRight,
+  GitBranch,
   Lightbulb,
   Loader2,
   MessageSquareText,
@@ -13,6 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { BranchPicker } from "@/components/BranchPicker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type {
   CollaborationSession,
+  BranchLease,
   LocalEnvironment,
   PermissionRequest,
   PromptRequest,
@@ -41,6 +44,16 @@ import type {
   SessionIdea,
   Workspace,
 } from "@/lib/contracts";
+
+type GitHubBranches = {
+  branches: {
+    name: string;
+    sha: string;
+    protected: boolean;
+    default: boolean;
+  }[];
+  fetched_at: string;
+};
 
 function initials(name: string) {
   return name
@@ -87,6 +100,11 @@ export function SessionRoom({
   const [promotionOpen, setPromotionOpen] = useState(false);
   const [promotionEvents, setPromotionEvents] = useState<string[]>([]);
   const [promotionIdeas, setPromotionIdeas] = useState<string[]>([]);
+  const [branchPrompt, setBranchPrompt] = useState<PromptRequest | null>(null);
+  const [branchPickerOpen, setBranchPickerOpen] = useState(false);
+  const [repositoryBranches, setRepositoryBranches] = useState<
+    GitHubBranches["branches"]
+  >([]);
 
   const load = useCallback(async () => {
     const [session, nextEnvironments] = await Promise.all([
@@ -108,6 +126,12 @@ export function SessionRoom({
     }, 5000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  useEffect(() => {
+    api<GitHubBranches>("/github/branches")
+      .then((result) => setRepositoryBranches(result.branches))
+      .catch(() => setRepositoryBranches([]));
+  }, [sessionId]);
 
   const promptById = useMemo(
     () =>
@@ -170,7 +194,38 @@ export function SessionRoom({
     setBusy(true);
     setError("");
     try {
-      await api(`/prompt-requests/${promptId}/${decision}`, "POST", {});
+      const next = await api<PromptRequest>(
+        `/prompt-requests/${promptId}/${decision}`,
+        "POST",
+        {},
+      );
+      if (
+        decision === "approve" &&
+        next.permission_mode === "workspace_write" &&
+        !next.branch_lease
+      ) {
+        setBranchPrompt(next);
+        setBranchPickerOpen(true);
+      }
+      await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reserveBranch(branch: string) {
+    if (!branchPrompt) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/prompt-requests/${branchPrompt.id}/branch-lease`, "POST", {
+        reservation_key: `reserve-${branchPrompt.request_key}`,
+        branch,
+      });
+      setBranchPickerOpen(false);
+      setBranchPrompt(null);
       await load();
     } catch (reason) {
       setError((reason as Error).message);
@@ -329,6 +384,14 @@ export function SessionRoom({
   const participant = detail.session.participant_ids.includes(
     workspace.current_member.id,
   );
+  const sessionLeases = detail.prompt_requests
+    .map((prompt) => prompt.branch_lease)
+    .filter((lease): lease is BranchLease => Boolean(lease))
+    .filter(
+      (lease, index, leases) =>
+        leases.findIndex((item) => item.id === lease.id) === index,
+    );
+  const sessionLease = sessionLeases[0] || null;
 
   return (
     <div className="session-workspace">
@@ -342,6 +405,12 @@ export function SessionRoom({
                   : "Structured delivery"}
               </Badge>
               <span>best2135/15th-floor-survivors</span>
+              {sessionLease && (
+                <Badge variant="outline" className="branch-header-badge">
+                  <GitBranch size={12} /> {sessionLease.branch} ·{" "}
+                  {sessionLease.status.replaceAll("_", " ")}
+                </Badge>
+              )}
             </div>
             <h1>{detail.session.title}</h1>
             {detail.source_idea && (
@@ -404,6 +473,10 @@ export function SessionRoom({
               onCancel={cancelPrompt}
               onOpenAgent={onOpenAgent}
               onPermission={decidePermission}
+              onChooseBranch={(prompt) => {
+                setBranchPrompt(prompt);
+                setBranchPickerOpen(true);
+              }}
             />
           ))}
         </div>
@@ -638,6 +711,26 @@ export function SessionRoom({
           </div>
         </section>
       </aside>
+      <BranchPicker
+        open={branchPickerOpen}
+        onOpenChange={setBranchPickerOpen}
+        branches={repositoryBranches.map((branch) => ({
+          name: branch.name,
+          current: false,
+          isDefault: branch.default,
+          isRemote: true,
+          remoteName: "origin",
+          checkedOut: false,
+          protected: branch.protected,
+          sha: branch.sha,
+        }))}
+        leases={sessionLeases}
+        currentLease={branchPrompt?.branch_lease}
+        currentMemberId={workspace.current_member.id}
+        suggestedBranch={`codex/${branchPrompt?.request_key || "session-work"}`}
+        busy={busy}
+        onChoose={(branch) => reserveBranch(branch)}
+      />
       <Dialog open={promotionOpen} onOpenChange={setPromotionOpen}>
         <DialogContent className="promotion-dialog">
           <DialogHeader>
@@ -790,6 +883,7 @@ function TimelineEvent({
   onCancel,
   onOpenAgent,
   onPermission,
+  onChooseBranch,
 }: {
   event: SessionEvent;
   prompt: PromptRequest | undefined;
@@ -801,6 +895,7 @@ function TimelineEvent({
   onCancel: (promptId: string) => void;
   onOpenAgent: () => void;
   onPermission: (requestId: string, decision: "approved" | "declined") => void;
+  onChooseBranch: (prompt: PromptRequest) => void;
 }) {
   if (event.kind === "system" || event.kind === "prompt_status") {
     return <div className="timeline-system">{event.body}</div>;
@@ -886,6 +981,15 @@ function TimelineEvent({
           {prompt.attempts.length > 0 &&
             ` · ${prompt.attempts.length} ${prompt.attempts.length === 1 ? "attempt" : "attempts"}`}
         </span>
+        {prompt.branch_lease && (
+          <div className="prompt-branch">
+            <GitBranch size={13} />
+            <strong>{prompt.branch_lease.branch}</strong>
+            <Badge variant="outline" className="status-idle">
+              {prompt.branch_lease.status.replaceAll("_", " ")}
+            </Badge>
+          </div>
+        )}
         {latestAttempt && latestAttempt.changed_files.length > 0 && (
           <div className="prompt-change-evidence">
             <strong>
@@ -921,6 +1025,21 @@ function TimelineEvent({
             </Button>
           </div>
         )}
+        {prompt.target.id === currentMemberId &&
+          prompt.permission_mode === "workspace_write" &&
+          prompt.status === "approved" &&
+          !prompt.branch_lease && (
+            <div className="prompt-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => onChooseBranch(prompt)}
+              >
+                <GitBranch size={14} /> Choose branch
+              </Button>
+            </div>
+          )}
         {prompt.target.id === currentMemberId &&
           ["failed", "cancelled", "interrupted"].includes(prompt.status) && (
             <div className="prompt-actions">

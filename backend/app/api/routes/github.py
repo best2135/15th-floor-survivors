@@ -3,9 +3,17 @@ from sqlalchemy import delete
 from sqlmodel import col, select
 
 from backend.app.api.deps import Coordinator, CurrentMember, Db
-from backend.app.core.security import encrypt_provider_secret
-from backend.app.integrations.github import GitHubAPIError, inspect_repository
+from backend.app.core.security import (
+    decrypt_provider_secret,
+    encrypt_provider_secret,
+)
+from backend.app.integrations.github import (
+    GitHubAPIError,
+    inspect_repository,
+    list_branches,
+)
 from backend.app.models import (
+    GitHubBranchesView,
     GitHubConnection,
     GitHubConnectionInput,
     GitHubConnectionView,
@@ -140,3 +148,21 @@ def connect_github(
 @router.get("/api/github/connection", response_model=GitHubConnectionView)
 def github_connection(member: CurrentMember, db: Db):
     return connection_view(db, member.workspace_id)
+
+
+@router.get("/api/github/branches", response_model=GitHubBranchesView)
+def github_branches(member: CurrentMember, db: Db):
+    connection = db.get(GitHubConnection, member.workspace_id)
+    if connection is None:
+        raise HTTPException(409, "Connect GitHub before choosing a branch.")
+    try:
+        branches = list_branches(
+            decrypt_provider_secret(connection.token_ciphertext),
+            connection.repository,
+            connection.default_branch,
+        )
+    except GitHubAPIError:
+        raise HTTPException(
+            503, "GitHub branch data is unavailable."
+        ) from None
+    return {"branches": branches, "fetched_at": now()}

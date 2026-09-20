@@ -123,7 +123,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
             "merge_commit_sha": None,
             "author_id": "1",
             "author_login": "drew",
-            "head_branch": "feat/mcp-claim",
+            "head_branch": "codex/mcp-task",
             "head_sha": "a" * 40,
             "head_repository_id": "101",
             "base_branch": "main",
@@ -177,12 +177,14 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                         "check_connection",
                         "claim_next_task",
                         "claim_task",
+                        "confirm_branch_checkout",
                         "acknowledge_context",
                         "report_task_progress",
                         "report_task_blocker",
                         "get_claim_decisions",
                         "handoff_pull_request",
                         "report_activity",
+                        "report_branch_evidence",
                         "submit_plan",
                     }
                     session_tools = [
@@ -253,11 +255,7 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                     task = approved.json()["tasks"][0]
                     claimed = await client.call_tool(
                         "claim_task",
-                        {
-                            "task_id": task["id"],
-                            "branch": "feat/mcp-claim",
-                            "worktree": "mcp-claim",
-                        },
+                        {"task_id": task["id"]},
                     )
                     assert not claimed.isError
                     assert claimed.structuredContent
@@ -266,16 +264,47 @@ def test_mcp_initialize_tools_and_activity_round_trip(monkeypatch, capfd):
                     )
                     repeated = await client.call_tool(
                         "claim_task",
-                        {
-                            "task_id": task["id"],
-                            "branch": "feat/mcp-claim",
-                            "worktree": "mcp-claim",
-                        },
+                        {"task_id": task["id"]},
                     )
                     assert (
                         repeated.structuredContent["id"]
                         == (claimed.structuredContent["id"])
                     )
+                    confirmed = await client.call_tool(
+                        "confirm_branch_checkout",
+                        {
+                            "lease_id": claimed.structuredContent[
+                                "branch_lease"
+                            ]["id"],
+                            "confirmation_key": "mcp-confirm-1",
+                            "environment_key": "mcp-codex",
+                            "base_commit": "0" * 40,
+                            "head_commit": "a" * 40,
+                            "ahead_count": 1,
+                            "behind_count": 0,
+                            "clean": True,
+                        },
+                    )
+                    assert not confirmed.isError
+                    assert confirmed.structuredContent["status"] == "active"
+                    branch_evidence = await client.call_tool(
+                        "report_branch_evidence",
+                        {
+                            "lease_id": claimed.structuredContent[
+                                "branch_lease"
+                            ]["id"],
+                            "event_key": "mcp-branch-evidence",
+                            "environment_key": "mcp-codex",
+                            "base_commit": "0" * 40,
+                            "head_commit": "a" * 40,
+                            "ahead_count": 1,
+                            "behind_count": 0,
+                            "clean": True,
+                            "run_active": False,
+                            "remote_exists": True,
+                        },
+                    )
+                    assert not branch_evidence.isError
                     stale = await client.call_tool(
                         "acknowledge_context",
                         {
