@@ -14,7 +14,11 @@ def inspect_repository(_token: str, repository: str):
             "required_checks": ["check"],
             "required_checks_known": True,
         },
-        "collaborators": [{"id": "1", "login": "drew"}],
+        "collaborators": [
+            {"id": "1", "login": "drew"},
+            {"id": "2", "login": "alice"},
+            {"id": "3", "login": "bob"},
+        ],
     }
 
 

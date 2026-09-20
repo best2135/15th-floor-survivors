@@ -73,6 +73,7 @@ export type BranchLease = {
   pending_branch: string | null;
   move_requested_by_id: string | null;
   move_approved_by_id: string | null;
+  move_request_key: string | null;
   last_error: string | null;
   freshness_at: string | null;
   created_at: string;
@@ -211,7 +212,7 @@ export type ClaimSummary = {
   work_session_id: string;
   branch: string;
   worktree: string;
-  branch_lease: BranchLease;
+  branch_lease: BranchLease | null;
   claimed_at: string;
   acknowledged_context_revision: number | null;
   activity: {

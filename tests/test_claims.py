@@ -2,8 +2,12 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
+from sqlmodel import Session
 
+from backend.app.core.db import engine
 from backend.app.main import app
+from backend.app.models import BranchLease
 from tests.scenarios import ready_task
 
 
@@ -69,6 +73,17 @@ def test_owner_claims_and_acknowledges_curated_context(monkeypatch):
     )
     assert repeated.status_code == 200
     assert repeated.json()["id"] == claim["id"]
+
+    with Session(engine) as db:
+        db.exec(
+            delete(BranchLease).where(BranchLease.plan_item_id == task["id"])
+        )
+        db.commit()
+    migrated = agent.post(
+        f"/api/agent/work-sessions/{session_id}/claims", json=payload
+    )
+    assert migrated.status_code == 200
+    assert migrated.json()["branch_lease"]["branch"] == "codex/claim-api"
 
     unrelated_revision = str(uuid4())
     assert (

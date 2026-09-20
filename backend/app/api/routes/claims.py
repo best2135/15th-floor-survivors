@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from backend.app.api.deps import Coordinator, CurrentAgent, CurrentMember, Db
-from backend.app.branch_leases import reserve_task_branch
+from backend.app.branch_leases import reserve_task_branch, task_lease
 from backend.app.core.security import decrypt_provider_secret
 from backend.app.dependencies import dependency_views, task_eligibility
 from backend.app.integrations.linear import LinearAPIError, issue_owner
@@ -103,6 +103,18 @@ def return_existing_claim(
         raise HTTPException(
             409, "This work session already has an active claim."
         )
+    if task_lease(db, claim.plan_item_id) is None:
+        task = db.get(PlanItem, claim.plan_item_id)
+        member = db.get(Member, claim.member_id)
+        if task is None or member is None:
+            raise HTTPException(409, "Claim records are incomplete.")
+        reserve_task_branch(
+            db,
+            task,
+            member,
+            reservation_key=f"legacy-claim-{claim.id}",
+        )
+        db.commit()
     response.status_code = 200
     return claim_view(db, claim)
 

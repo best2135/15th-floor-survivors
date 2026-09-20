@@ -1,6 +1,6 @@
 # Native Version-Control Coordination Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add server-authoritative branch leases and a T3-backed branch picker so each deliverable has one safe owner from checkout through reviewed merge.
 
@@ -38,7 +38,7 @@
 - Create: `migrations/versions/m7b91dc4e6f2_add_branch_leases.py`
 - Create: `tests/test_branch_leases.py`
 
-- [ ] **Step 1: Write failing PostgreSQL constraint tests**
+- [x] **Step 1: Write failing PostgreSQL constraint tests**
 
 ```python
 def test_open_branch_names_are_unique_case_insensitively(db, branch_context):
@@ -56,13 +56,13 @@ def test_closed_branch_name_can_be_reserved_again(db, branch_context):
     db.commit()
 ```
 
-- [ ] **Step 2: Verify the tests fail**
+- [x] **Step 2: Verify the tests fail**
 
 Run: `uv run pytest tests/test_branch_leases.py -q`
 
 Expected: import or table failure because `BranchLease` does not exist.
 
-- [ ] **Step 3: Add `BranchLease` and bounded wire schemas**
+- [x] **Step 3: Add `BranchLease` and bounded wire schemas**
 
 ```python
 class BranchLease(SQLModel, table=True):
@@ -123,7 +123,7 @@ Add a second partial unique index over workspace, repository, and
 `BranchAbandonInput`. Forbid extra fields, bound branch strings, require
 40-character hexadecimal commits, and require non-negative counts.
 
-- [ ] **Step 4: Create and verify the migration**
+- [x] **Step 4: Create and verify the migration**
 
 Run:
 
@@ -135,7 +135,7 @@ uv run pytest tests/test_branch_leases.py -q
 
 Expected: migration check is clean and constraint tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add backend/app/models.py migrations/versions/m7b91dc4e6f2_add_branch_leases.py tests/test_branch_leases.py
@@ -148,7 +148,7 @@ git commit -m "feat: persist exclusive branch leases"
 - Create: `backend/app/branch_leases.py`
 - Modify: `tests/test_branch_leases.py`
 
-- [ ] **Step 1: Add failing reservation and confirmation tests**
+- [x] **Step 1: Add failing reservation and confirmation tests**
 
 Cover idempotency, default-branch rejection, owner confirmation, stale
 evidence, former-owner rejection, and retention after disconnect.
@@ -173,11 +173,11 @@ def test_owner_confirms_reserved_checkout(client, branch_scenario):
     assert response.json()["status"] == "active"
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `uv run pytest tests/test_branch_leases.py -q`
 
-- [ ] **Step 3: Implement normalization, locking, and transitions**
+- [x] **Step 3: Implement normalization, locking, and transitions**
 
 ```python
 OPEN_BRANCH_STATUSES = {
@@ -232,7 +232,7 @@ target when the owner requests it, records coordinator approval separately,
 and changes the authoritative branch only after clean local confirmation. Each
 function validates the role and current state before mutation.
 
-- [ ] **Step 4: Run tests and commit**
+- [x] **Step 4: Run tests and commit**
 
 Run: `uv run pytest tests/test_branch_leases.py -q`
 
@@ -252,7 +252,7 @@ git commit -m "feat: enforce branch lease transitions"
 - Modify: `tests/test_branch_leases.py`
 - Modify: `tests/test_claims.py`
 
-- [ ] **Step 1: Add failing route and claim tests**
+- [x] **Step 1: Add failing route and claim tests**
 
 ```python
 def test_task_claim_reserves_server_branch(client, claim_scenario):
@@ -268,11 +268,11 @@ def test_task_claim_reserves_server_branch(client, claim_scenario):
 Also prove old client-supplied `branch` and `worktree` fields are rejected and
 two case-only concurrent claims cannot both succeed.
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `uv run pytest tests/test_branch_leases.py tests/test_claims.py -q`
 
-- [ ] **Step 3: Add narrow branch routes**
+- [x] **Step 3: Add narrow branch routes**
 
 ```python
 @router.post(
@@ -297,7 +297,7 @@ Add list, reserve Prompt work, confirm, evidence refresh, owner move request,
 coordinator move approval, move confirmation, abandon, and cleanup
 acknowledgment endpoints. Each commits once.
 
-- [ ] **Step 4: Generate lease intent with each claim**
+- [x] **Step 4: Generate lease intent with each claim**
 
 Reduce `ClaimInput` to `task_id`. Create `TaskClaim` and create or reuse the
 plan task's suggested reserved lease in the existing claim transaction. Store
@@ -305,7 +305,7 @@ only server-generated logical legacy values in `TaskClaim.branch` and
 `TaskClaim.worktree`. Return the lease inside `ClaimView`; idempotent retries
 return the same pair.
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `uv run pytest tests/test_branch_leases.py tests/test_claims.py -q`
 
@@ -324,7 +324,7 @@ git commit -m "feat: reserve branches with task claims"
 - Modify: `tests/test_plan_review.py`
 - Modify: `frontend/src/components/PlanReview.tsx`
 
-- [ ] **Step 1: Add failing Prompt tests**
+- [x] **Step 1: Add failing Prompt tests**
 
 ```python
 def test_workspace_write_cannot_start_without_active_lease(client, prompt_scenario):
@@ -343,11 +343,11 @@ def test_read_only_prompt_does_not_require_branch(client, prompt_scenario):
     assert prompt_scenario.start(client, prompt).status_code == 200
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `uv run pytest tests/test_sessions.py -q`
 
-- [ ] **Step 3: Attach Prompt leases and timeline events**
+- [x] **Step 3: Attach Prompt leases and timeline events**
 
 Allow the target owner to reserve a branch after approving a workspace-write
 prompt. Include the lease in `PromptRequestView`. Require a fresh `active`
@@ -356,7 +356,7 @@ lease owned by the target before creating a T3 attempt. Retries reuse it.
 Append bounded system events containing only lease id, branch, owner, and
 status.
 
-- [ ] **Step 4: Retarget promoted work during plan approval**
+- [x] **Step 4: Retarget promoted work during plan approval**
 
 Add `PlanApprovalInput` with optional `continuation_task_id`. When a promoted
 session has an open Prompt branch lease, require the coordinator to select one
@@ -365,7 +365,7 @@ set `plan_item_id` to the selected task, preserve the same lease id and branch,
 and append provenance. Plan Review renders a shadcn task select only when the
 promoted session has a lease.
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `uv run pytest tests/test_sessions.py tests/test_plan_review.py tests/test_branch_leases.py -q`
 
@@ -383,7 +383,7 @@ git commit -m "feat: require branches for Prompt writes"
 - Modify: `tests/test_reassignment.py`
 - Modify: `tests/test_review_handoff.py`
 
-- [ ] **Step 1: Add failing reassignment and review tests**
+- [x] **Step 1: Add failing reassignment and review tests**
 
 ```python
 def test_old_owner_cannot_update_transferred_lease(client, branch_scenario):
@@ -399,24 +399,24 @@ def test_matching_merged_pr_closes_lease(client, review_scenario):
     assert refreshed["branch_lease"]["status"] == "merged"
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `uv run pytest tests/test_reassignment.py tests/test_review_handoff.py -q`
 
-- [ ] **Step 3: Transfer with confirmed Linear reassignment**
+- [x] **Step 3: Transfer with confirmed Linear reassignment**
 
 Lock the lease, assign the new owner, clear environment confirmation, preserve
 the expected head, and set `reassigned`. Former-owner branch mutations then
 fail authorization.
 
-- [ ] **Step 4: Tie review to matching GitHub evidence**
+- [x] **Step 4: Tie review to matching GitHub evidence**
 
 Reject handoffs whose repository, head branch, or head SHA differs from the
 lease. Enter `review` after a matching PR and `merged` only after existing
 merge verification. Add a narrow GitHub ref deletion call; record deletion
 failure as recoverable cleanup without reversing merge truth.
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `uv run pytest tests/test_reassignment.py tests/test_review_handoff.py tests/test_branch_leases.py -q`
 
@@ -433,7 +433,7 @@ git commit -m "feat: transfer and close branch leases"
 - Modify: `frontend/package.json`
 - Modify: `frontend/package-lock.json`
 
-- [ ] **Step 1: Add parser and transport tests**
+- [x] **Step 1: Add parser and transport tests**
 
 ```typescript
 import assert from "node:assert/strict";
@@ -474,11 +474,11 @@ test("does not expose worktree paths", () => {
 });
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `cd frontend && npm run test:unit`
 
-- [ ] **Step 3: Implement only pinned T3 VCS methods**
+- [x] **Step 3: Implement only pinned T3 VCS methods**
 
 Add `effect@4.0.0-beta.103`, matching T3 0.0.40, and a `test:unit` script using
 Node's built-in test runner with TypeScript type stripping. Use T3 0.0.40's
@@ -518,7 +518,7 @@ Derive local roots inside the adapter and strip paths from every return value.
 Keep T3 credentials in device session storage. Return typed unavailable, stale,
 dirty, diverged, and rejected errors.
 
-- [ ] **Step 4: Run checks and commit**
+- [x] **Step 4: Run checks and commit**
 
 ```bash
 cd frontend
@@ -541,7 +541,7 @@ git commit -m "feat: connect branch controls to T3"
 - Modify: `frontend/src/styles.css`
 - Modify: `frontend/tests/workspace.spec.ts`
 
-- [ ] **Step 1: Add a failing browser flow**
+- [x] **Step 1: Add a failing browser flow**
 
 ```typescript
 await page.getByRole("button", { name: "Choose branch" }).click();
@@ -552,23 +552,23 @@ await expect(page.getByText("Reserved")).toBeVisible();
 await expect(page.getByRole("button", { name: "Run in T3" })).toBeDisabled();
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `cd frontend && npm test -- --grep "branch lease"`
 
-- [ ] **Step 3: Build the shadcn picker**
+- [x] **Step 3: Build the shadcn picker**
 
 Use existing `Button`, `Badge`, dialog, input, and list primitives. Display
 local/remote state, protection, ownership, base/head, ahead/behind, freshness,
 and disabled reasons. Emit only reserve or create intent; never emit a path.
 
-- [ ] **Step 4: Integrate Prompt, Structured, and Agent workspace**
+- [x] **Step 4: Integrate Prompt, Structured, and Agent workspace**
 
 Show the compact branch control in session/task headers. Reserve before a
 write, perform checkout in Agent workspace, post confirmation evidence, and
 show lifecycle badges. Keep detailed publish/PR controls in Agent workspace.
 
-- [ ] **Step 5: Style and verify**
+- [x] **Step 5: Style and verify**
 
 Reuse existing type, focus, badge, and motion tokens; preserve keyboard and
 reduced-motion behavior.
@@ -584,7 +584,7 @@ npm run build
 npm test -- --grep "branch lease"
 ```
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add frontend/src/components/BranchPicker.tsx frontend/src/lib/contracts.ts frontend/src/components/SessionRoom.tsx frontend/src/components/TaskDetails.tsx frontend/src/components/AgentWorkspace.tsx frontend/src/styles.css frontend/tests/workspace.spec.ts
@@ -597,22 +597,22 @@ git commit -m "feat: add native branch selection"
 - Modify: `backend/connector.py`
 - Modify: `tests/test_mcp_connector.py`
 
-- [ ] **Step 1: Add failing parity tests**
+- [x] **Step 1: Add failing parity tests**
 
 Prove `claim_task` returns the reserved lease, checkout confirmation uses the
 same transition, and a former owner cannot report evidence after reassignment.
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `uv run pytest tests/test_mcp_connector.py -q`
 
-- [ ] **Step 3: Add narrow tools using shared functions**
+- [x] **Step 3: Add narrow tools using shared functions**
 
 Expose `confirm_branch_checkout` and `report_branch_evidence`. Do not execute
 Git through FastMCP. Validate input, resolve the credential member, and call
 `branch_leases.py` exactly as HTTP routes do.
 
-- [ ] **Step 4: Run tests and commit**
+- [x] **Step 4: Run tests and commit**
 
 Run: `uv run pytest tests/test_mcp_connector.py tests/test_branch_leases.py -q`
 
@@ -630,13 +630,13 @@ git commit -m "feat: expose branch leases through FastMCP"
 - Modify: `README.md`
 - Modify: `AGENTS.md`
 
-- [ ] **Step 1: Update documentation**
+- [x] **Step 1: Update documentation**
 
 Replace session-level branch language with task/prompt leases. Define `branch
 lease`, document roles and lifecycle, record the pinned T3 VCS RPC boundary,
 and add local and Windows verification commands.
 
-- [ ] **Step 2: Run backend verification**
+- [x] **Step 2: Run backend verification**
 
 ```bash
 uv run ruff check backend tests migrations
@@ -648,7 +648,7 @@ uv run pytest
 
 Expected: every command passes against PostgreSQL.
 
-- [ ] **Step 3: Run frontend and desktop verification**
+- [x] **Step 3: Run frontend and desktop verification**
 
 ```bash
 cd frontend
@@ -665,7 +665,7 @@ npm test
 
 Expected: every command passes. Windows CI covers Electron packaging.
 
-- [ ] **Step 4: Inspect and commit docs**
+- [x] **Step 4: Inspect and commit docs**
 
 ```bash
 git diff --check
@@ -674,7 +674,7 @@ git add docs/spec.md CONTEXT.md docs/adr/0009-coordinate-branches-through-t3.md 
 git commit -m "docs: govern native branch coordination"
 ```
 
-- [ ] **Step 5: Push one branch and open one PR**
+- [x] **Step 5: Push one branch and open one PR**
 
 ```bash
 git push origin codex/native-version-control

@@ -1148,13 +1148,18 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
   }
   await page.goto("/");
   const initialWorkspace = await page.request.get("/api/workspace");
-  const initialMember = (await initialWorkspace.json()).current_member;
+  const initialWorkspaceData = await initialWorkspace.json();
   const github = await page.request.post("/api/github/connection", {
     headers: { "X-Requested-With": "workspace" },
     data: {
       token: "github_pat_browser_test_token",
       repository: "best2135/15th-floor-survivors",
-      mappings: [{ member_id: initialMember.id, github_user_id: "1" }],
+      mappings: initialWorkspaceData.members.map(
+        (member: { id: string }, index: number) => ({
+          member_id: member.id,
+          github_user_id: String(index + 1),
+        }),
+      ),
     },
   });
   expect(github.status()).toBe(200);

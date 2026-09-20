@@ -47,6 +47,12 @@ A member-owned computer running Codex App Server against a private checkout. It 
 **Prompt request**:
 An explicit request targeting one member's local agent. The environment owner approves its final prompt, model, permission mode, and worktree before execution.
 
+**Branch lease**:
+The server-authoritative right for one member and local environment to write one
+repository branch for a specific task or approved Prompt deliverable. A lease
+survives disconnects and failed runs, transfers only through explicit
+reassignment, and closes after confirmed merge or abandonment.
+
 **Shared event**:
 A server-ordered human message, approval, normalized agent update, idea change, or workflow event intentionally visible to the team.
 

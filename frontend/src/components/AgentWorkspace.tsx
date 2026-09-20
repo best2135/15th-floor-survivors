@@ -470,8 +470,8 @@ export function AgentWorkspace({
     }
   }
 
-  async function prepareBranch(prompt: PromptRequest) {
-    if (!connection || !link || !prompt.branch_lease) return;
+  async function prepareBranch(lease: BranchLease) {
+    if (!connection || !link) return;
     const bridgeToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
     const thread = eligibleThreads.find((item) => item.id === link.threadId);
     const project = thread
@@ -481,12 +481,17 @@ export function AgentWorkspace({
       setError("Link this Session to a matching T3 thread first.");
       return;
     }
-    const lease = prompt.branch_lease;
+    const moving = Boolean(
+      lease.pending_branch &&
+      lease.move_approved_by_id &&
+      lease.move_request_key,
+    );
+    const targetBranch = moving ? lease.pending_branch! : lease.branch;
     const githubBase = githubBranches.find(
       (branch) => branch.name === lease.base_branch,
     );
     const githubHead = githubBranches.find(
-      (branch) => branch.name === lease.branch,
+      (branch) => branch.name === targetBranch,
     );
     if (!githubBase) {
       setError("Refresh GitHub before preparing this branch.");
@@ -504,20 +509,20 @@ export function AgentWorkspace({
       };
       let evidence;
       if (
-        thread.branch === lease.branch &&
+        thread.branch === targetBranch &&
         thread.worktreePath &&
         thread.hasWorktree
       ) {
         evidence = await readT3BranchStatus(vcsConnection, thread.worktreePath);
       } else {
         const local = branchRefs.find(
-          (branch) => !branch.isRemote && branch.name === lease.branch,
+          (branch) => !branch.isRemote && branch.name === targetBranch,
         );
         const remote = branchRefs.find(
           (branch) =>
             branch.isRemote &&
-            (branch.name === lease.branch ||
-              branch.name.endsWith(`/${lease.branch}`)),
+            (branch.name === targetBranch ||
+              branch.name.endsWith(`/${targetBranch}`)),
         );
         if (local?.checkedOut) {
           throw new Error(
@@ -532,7 +537,7 @@ export function AgentWorkspace({
         }
         evidence = await createT3Worktree(vcsConnection, {
           threadId: thread.id,
-          branch: lease.branch,
+          branch: targetBranch,
           sourceRef: local?.name || remote?.name || baseRef!.name,
           baseBranch: lease.base_branch,
           createBranch: !local,
@@ -540,10 +545,12 @@ export function AgentWorkspace({
         });
       }
       const confirmed = await api<BranchLease>(
-        `/branch-leases/${lease.id}/confirm`,
+        `/branch-leases/${lease.id}/${moving ? "move-confirmation" : "confirm"}`,
         "POST",
         {
-          confirmation_key: `confirm-${lease.id.replaceAll("-", "").slice(0, 20)}`,
+          confirmation_key: moving
+            ? `move-${lease.move_request_key}`
+            : `confirm-${lease.id.replaceAll("-", "").slice(0, 20)}`,
           environment_key: connection.environmentId,
           base_commit: githubBase.sha,
           head_commit: (githubHead || githubBase).sha,
@@ -649,13 +656,11 @@ export function AgentWorkspace({
   const projectById = new Map(
     connection?.projects.map((project) => [project.id, project.title]) || [],
   );
-  const branchPrompts = (sharedSession?.prompt_requests || []).filter(
-    (prompt) =>
-      prompt.target.id === currentMemberId &&
-      prompt.permission_mode === "workspace_write" &&
-      prompt.status === "approved" &&
-      prompt.branch_lease &&
-      prompt.branch_lease.status !== "active",
+  const pendingLeases = leases.filter(
+    (lease) =>
+      lease.owner.id === currentMemberId &&
+      (["reserved", "reassigned", "needs_attention"].includes(lease.status) ||
+        Boolean(lease.pending_branch && lease.move_approved_by_id)),
   );
   const runnablePrompts = (sharedSession?.prompt_requests || []).filter(
     (prompt) =>
@@ -797,17 +802,17 @@ export function AgentWorkspace({
             Showing T3 threads for <strong>{expectedRepository}</strong>.
           </p>
         )}
-        {session && connection && link && branchPrompts.length > 0 && (
+        {session && connection && link && pendingLeases.length > 0 && (
           <div className="t3-runnable-prompts branch-preparation">
             <span>Prepare branch</span>
-            {branchPrompts.map((prompt) => (
+            {pendingLeases.map((lease) => (
               <Button
-                key={prompt.id}
+                key={lease.id}
                 variant="secondary"
                 disabled={busy}
-                onClick={() => prepareBranch(prompt)}
+                onClick={() => prepareBranch(lease)}
               >
-                <GitBranch size={14} /> {prompt.branch_lease?.branch}
+                <GitBranch size={14} /> {lease.branch}
               </Button>
             ))}
           </div>

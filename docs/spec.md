@@ -39,10 +39,12 @@ code changes without a formal plan. Messages only invoke an agent through an
 explicit member mention. A request targeting another member's agent waits for
 that environment owner to approve, edit, or decline it.
 
-Write-capable requests use one isolated branch/worktree per session on each
-participating environment. Each environment runs at most one write request per
-project. A quick code change still requires a visible diff, project checks,
-and peer-reviewed PR before integration.
+The first owner-approved write reserves one server-authoritative branch lease
+for the deliverable. The owner confirms an isolated T3 worktree before Codex
+starts. Each repository branch has one writer; disconnects and failed runs
+retain the lease until merge, abandonment, or authorized reassignment. A quick
+code change still requires a visible diff, project checks, and peer-reviewed PR
+before integration.
 
 The application suggests promotion when work spans owners, changes a shared
 contract, introduces dependencies, or needs multiple PRs. Only the coordinator
@@ -124,6 +126,31 @@ maps it to a checkout.
 
 Electron manages the local T3 process and usage reporter while open. An optional visible background mode
 may be added after the foreground Windows flow is verified.
+
+## Version control
+
+T3 owns local Git execution. The shared service owns normalized branch intent,
+exclusive leases, permissions, and lifecycle. A lease belongs to one Structured
+task or the first approved Prompt write. The repository default branch is
+read-only; the app suggests `codex/<task-id>-<short-slug>` and lets the owner
+choose an unclaimed local or remote branch.
+
+The lifecycle is `reserved → active → review → merged`, with
+`needs_attention`, `reassigned`, and `abandoned` recovery states. PostgreSQL
+prevents case-insensitive branch collisions. The coordinator assigns or moves
+intent; the environment owner confirms checkout. Reassignment transfers the
+same branch and rejects former-owner evidence.
+
+The interface exposes selection, creation, refresh, comparison, push, and PR
+actions backed by pinned T3 VCS RPC. Rebase, reset, stash, cherry-pick,
+force-push, conflict editing, and arbitrary Git commands remain in T3. Local
+paths and credentials never enter shared storage.
+
+Branch changes, divergence, handoff, review, merge, and failures appear as
+bounded shared events. Stale, deleted, force-pushed, dirty, or unavailable
+state blocks writes. A matching GitHub PR enters review; confirmed merge closes
+the lease and requests remote branch deletion. Local worktree removal remains
+an explicit owner action.
 
 ## Shared output and artifacts
 
@@ -225,6 +252,9 @@ motion.
 8. Browser and Electron share the same core interface. Windows Credential
    Manager, restart, Codex App Server, Codex CLI/FastMCP compatibility, light
    and dark themes, keyboard use, and reduced motion are verified on Windows.
+9. Three members select separate branches, a duplicate lease is rejected,
+   unfinished work transfers without granting two writers, and reviewed merges
+   close and clean up branch leases truthfully.
 
 ## Deferred
 

@@ -73,6 +73,7 @@ def branch_lease_view(db: Session, lease: BranchLease) -> dict:
         "pending_branch": lease.pending_branch,
         "move_requested_by_id": lease.move_requested_by_id,
         "move_approved_by_id": lease.move_approved_by_id,
+        "move_request_key": lease.move_request_key,
         "last_error": lease.last_error,
         "freshness_at": lease.freshness_at,
         "created_at": lease.created_at,
@@ -351,6 +352,8 @@ def request_move(
             409, "Resolve this branch before requesting a move."
         )
     normalized = normalize_branch(data.branch)
+    if normalized == lease.normalized_branch:
+        raise HTTPException(409, "Choose another branch.")
     connection = workspace_repository(db, lease.workspace_id)
     if normalized == normalize_branch(connection.default_branch):
         raise HTTPException(409, "The repository default branch is read-only.")

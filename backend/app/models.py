@@ -1794,6 +1794,7 @@ class BranchLeaseView(SQLModel):
     pending_branch: str | None
     move_requested_by_id: UUID | None
     move_approved_by_id: UUID | None
+    move_request_key: str | None
     last_error: str | None
     freshness_at: datetime | None
     created_at: datetime
@@ -1894,7 +1895,7 @@ class ClaimView(SQLModel):
     work_session_id: UUID
     branch: str
     worktree: str
-    branch_lease: BranchLeaseView
+    branch_lease: BranchLeaseView | None
     claimed_at: datetime
     acknowledged_context_revision: int | None
     activity: SessionReport

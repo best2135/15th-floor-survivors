@@ -211,6 +211,37 @@ def test_prompt_owner_reserves_and_confirms_branch_through_api():
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["status"] == "active"
 
+    move = client.post(
+        f"/api/branch-leases/{lease['id']}/move-request",
+        json={
+            "request_key": "move-picker-v2",
+            "branch": "codex/branch-picker-v2",
+        },
+    )
+    assert move.status_code == 200, move.text
+    assert move.json()["pending_branch"] == "codex/branch-picker-v2"
+    approved = client.post(
+        f"/api/branch-leases/{lease['id']}/move-decision",
+        json={"request_key": "move-picker-v2", "approved": True},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["move_approved_by_id"] == member_id
+    moved = client.post(
+        f"/api/branch-leases/{lease['id']}/move-confirmation",
+        json={
+            "confirmation_key": "move-confirm-picker-v2",
+            "environment_key": "t3-environment-1",
+            "base_commit": "a" * 40,
+            "head_commit": "c" * 40,
+            "ahead_count": 2,
+            "behind_count": 0,
+            "clean": True,
+        },
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["branch"] == "codex/branch-picker-v2"
+    assert moved.json()["pending_branch"] is None
+
 
 def test_closed_branch_name_can_be_reserved_again():
     workspace = setup_coordinator()

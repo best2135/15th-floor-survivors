@@ -8,6 +8,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { BranchPicker } from "@/components/BranchPicker";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -57,12 +58,14 @@ export function TaskDetails({
   taskId,
   members,
   coordinator,
+  currentMemberId,
   onChanged,
   onClose,
 }: {
   taskId: string | null;
   members: Member[];
   coordinator: boolean;
+  currentMemberId: string;
   onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -76,6 +79,15 @@ export function TaskDetails({
   const [refreshing, setRefreshing] = useState(false);
   const [checkingLinear, setCheckingLinear] = useState(false);
   const [revisionWork, setRevisionWork] = useState("");
+  const [branchPickerOpen, setBranchPickerOpen] = useState(false);
+  const [repositoryBranches, setRepositoryBranches] = useState<
+    {
+      name: string;
+      sha: string;
+      protected: boolean;
+      default: boolean;
+    }[]
+  >([]);
   const [earlyStartContracts, setEarlyStartContracts] = useState<
     Record<string, string>
   >({});
@@ -92,6 +104,16 @@ export function TaskDetails({
     api<TaskDetail>(`/tasks/${taskId}`)
       .then(setDetail)
       .catch((reason: Error) => setError(reason.message));
+    api<{
+      branches: {
+        name: string;
+        sha: string;
+        protected: boolean;
+        default: boolean;
+      }[];
+    }>("/github/branches")
+      .then((result) => setRepositoryBranches(result.branches))
+      .catch(() => setRepositoryBranches([]));
   }, [taskId]);
 
   async function reload() {
@@ -111,6 +133,43 @@ export function TaskDetails({
       setReassigning(false);
       await reload();
       await onChanged();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestBranchMove(branch: string) {
+    const lease = detail?.claim?.branch_lease;
+    if (!lease) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/branch-leases/${lease.id}/move-request`, "POST", {
+        request_key: `move-${crypto.randomUUID().slice(0, 12)}`,
+        branch,
+      });
+      setBranchPickerOpen(false);
+      await reload();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decideBranchMove(approved: boolean) {
+    const lease = detail?.claim?.branch_lease;
+    if (!lease?.move_request_key) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/branch-leases/${lease.id}/move-decision`, "POST", {
+        request_key: lease.move_request_key,
+        approved,
+      });
+      await reload();
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -243,10 +302,13 @@ export function TaskDetails({
                     Claimed
                   </Badge>
                   <span>
-                    <GitBranch size={14} /> {detail.claim.branch_lease.branch}
+                    <GitBranch size={14} />{" "}
+                    {detail.claim.branch_lease?.branch || detail.claim.branch}
                   </span>
                   <Badge variant="outline" className="status-pill status-idle">
-                    {detail.claim.branch_lease.status.replaceAll("_", " ")}
+                    {detail.claim.branch_lease
+                      ? detail.claim.branch_lease.status.replaceAll("_", " ")
+                      : "Branch confirmation required"}
                   </Badge>
                   <Badge
                     variant="outline"
@@ -324,6 +386,40 @@ export function TaskDetails({
                   >
                     Reassign
                   </Button>
+                )}
+              {detail.claim?.branch_lease?.owner.id === currentMemberId &&
+                detail.claim.branch_lease.status === "active" &&
+                !detail.claim.branch_lease.pending_branch && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setBranchPickerOpen(true)}
+                  >
+                    <GitBranch size={14} /> Move branch
+                  </Button>
+                )}
+              {coordinator &&
+                detail.claim?.branch_lease?.pending_branch &&
+                !detail.claim.branch_lease.move_approved_by_id && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => decideBranchMove(false)}
+                    >
+                      Decline branch move
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => decideBranchMove(true)}
+                    >
+                      Approve {detail.claim.branch_lease.pending_branch}
+                    </Button>
+                  </>
                 )}
             </div>
             <Separator />
@@ -853,6 +949,28 @@ export function TaskDetails({
                   </div>
                 ))}
               </section>
+            )}
+            {detail.claim?.branch_lease && (
+              <BranchPicker
+                open={branchPickerOpen}
+                onOpenChange={setBranchPickerOpen}
+                branches={repositoryBranches.map((branch) => ({
+                  name: branch.name,
+                  current: branch.name === detail.claim?.branch_lease?.branch,
+                  isDefault: branch.default,
+                  isRemote: true,
+                  remoteName: "origin",
+                  checkedOut: false,
+                  protected: branch.protected,
+                  sha: branch.sha,
+                }))}
+                leases={[detail.claim.branch_lease]}
+                currentLease={detail.claim.branch_lease}
+                currentMemberId={currentMemberId}
+                suggestedBranch={`${detail.claim.branch_lease.branch}-next`}
+                busy={busy}
+                onChoose={(branch) => requestBranchMove(branch)}
+              />
             )}
           </>
         ) : null}
