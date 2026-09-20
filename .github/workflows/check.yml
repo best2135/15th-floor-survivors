@@ -53,3 +53,31 @@ jobs:
         with:
           name: browser-results
           path: frontend/test-results
+  desktop-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:electron
+      - run: npm run pack:win
+      - run: npm run verify:package
+      - run: npm run test:packaged
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: 15th-floor-windows-installer
+          path: desktop/release/*-Setup.exe
+          if-no-files-found: error
+          retention-days: 1
