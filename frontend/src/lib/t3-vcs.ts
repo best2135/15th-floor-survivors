@@ -34,6 +34,9 @@ export type T3VcsConnection = {
 export type T3CheckoutEvidence = {
   branch: string;
   checkedOut: boolean;
+  clean: boolean;
+  aheadCount: number;
+  behindCount: number;
 };
 
 export type T3PublishEvidence = {
@@ -140,6 +143,36 @@ const VcsCreateWorktree = Rpc.make("vcs.createWorktree", {
   error: Schema.Unknown,
 });
 
+const VcsStatusResult = Schema.Struct({
+  isRepo: Schema.Boolean,
+  hasPrimaryRemote: Schema.Boolean,
+  isDefaultRef: Schema.Boolean,
+  refName: Schema.NullOr(Schema.String),
+  hasWorkingTreeChanges: Schema.Boolean,
+  workingTree: Schema.Struct({
+    files: Schema.Array(
+      Schema.Struct({
+        path: Schema.String,
+        insertions: Schema.Number,
+        deletions: Schema.Number,
+      }),
+    ),
+    insertions: Schema.Number,
+    deletions: Schema.Number,
+  }),
+  hasUpstream: Schema.Boolean,
+  aheadCount: Schema.Number,
+  behindCount: Schema.Number,
+  aheadOfDefaultCount: Schema.optional(Schema.Number),
+  pr: Schema.NullOr(Schema.Unknown),
+});
+
+const VcsRefreshStatus = Rpc.make("vcs.refreshStatus", {
+  payload: Schema.Struct({ cwd: Schema.String }),
+  success: VcsStatusResult,
+  error: Schema.Unknown,
+});
+
 const GitRunStackedAction = Rpc.make("git.runStackedAction", {
   payload: Schema.Struct({
     actionId: Schema.String,
@@ -163,6 +196,7 @@ const GitRunStackedAction = Rpc.make("git.runStackedAction", {
 const VcsRpcGroup = RpcGroup.make(
   VcsListRefs,
   VcsCreateWorktree,
+  VcsRefreshStatus,
   GitRunStackedAction,
 );
 const makeVcsClient = RpcClient.make(VcsRpcGroup);
@@ -234,18 +268,75 @@ export async function listT3Branches(
 
 export async function createT3Worktree(
   connection: T3VcsConnection,
-  input: { branch: string; baseBranch: string },
+  input: {
+    threadId: string;
+    branch: string;
+    sourceRef: string;
+    baseBranch: string;
+    createBranch: boolean;
+    expectedBranch: string | null;
+  },
 ): Promise<T3CheckoutEvidence> {
   const result = await withVcsClient(connection, (client) =>
-    client["vcs.createWorktree"]({
-      cwd: connection.workspaceRoot,
-      refName: input.branch,
-      newRefName: input.branch,
-      baseRefName: input.baseBranch,
-      path: null,
+    Effect.gen(function* () {
+      const checkout = yield* client["vcs.createWorktree"]({
+        cwd: connection.workspaceRoot,
+        refName: input.sourceRef,
+        ...(input.createBranch ? { newRefName: input.branch } : {}),
+        ...(input.createBranch ? { baseRefName: input.baseBranch } : {}),
+        path: null,
+      });
+      const status = yield* client["vcs.refreshStatus"]({
+        cwd: checkout.worktree.path,
+      });
+      return { checkout, status };
     }),
   );
-  return { branch: result.worktree.refName, checkedOut: true };
+  const response = await fetch(
+    `${connection.environmentUrl}/api/orchestration/dispatch`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${connection.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "thread.meta.update",
+        commandId: crypto.randomUUID(),
+        threadId: input.threadId,
+        branch: result.checkout.worktree.refName,
+        expectedBranch: input.expectedBranch,
+        worktreePath: result.checkout.worktree.path,
+      }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error("T3 created the worktree but could not link this thread.");
+  }
+  return {
+    branch: result.checkout.worktree.refName,
+    checkedOut: true,
+    clean: !result.status.hasWorkingTreeChanges,
+    aheadCount: result.status.aheadCount,
+    behindCount: result.status.behindCount,
+  };
+}
+
+export async function readT3BranchStatus(
+  connection: T3VcsConnection,
+  cwd: string,
+): Promise<T3CheckoutEvidence> {
+  const status = await withVcsClient(connection, (client) =>
+    client["vcs.refreshStatus"]({ cwd }),
+  );
+  if (!status.refName) throw new Error("T3 is not on a branch.");
+  return {
+    branch: status.refName,
+    checkedOut: true,
+    clean: !status.hasWorkingTreeChanges,
+    aheadCount: status.aheadCount,
+    behindCount: status.behindCount,
+  };
 }
 
 export function parseGitActionEvents(

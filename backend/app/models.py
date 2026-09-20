@@ -1604,6 +1604,18 @@ class GitHubRepositoryView(SQLModel):
     required_checks_known: bool
 
 
+class GitHubBranchView(SQLModel):
+    name: str
+    sha: str
+    protected: bool
+    default: bool
+
+
+class GitHubBranchesView(SQLModel):
+    branches: list[GitHubBranchView]
+    fetched_at: datetime
+
+
 class GitHubInspectionView(SQLModel):
     repository: GitHubRepositoryView
     collaborators: list[GitHubCollaboratorView]

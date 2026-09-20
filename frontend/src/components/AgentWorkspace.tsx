@@ -1,4 +1,10 @@
-import { ExternalLink, Link2, RefreshCw, TerminalSquare } from "lucide-react";
+import {
+  ExternalLink,
+  GitBranch,
+  Link2,
+  RefreshCw,
+  TerminalSquare,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import type {
+  BranchLease,
   CollaborationSession,
   CollaborationSessionSummary,
   PromptRequest,
@@ -27,6 +34,7 @@ import {
   type T3Connection,
   type T3ThreadLink,
 } from "@/lib/t3";
+import type { T3BranchRef } from "@/lib/t3-vcs";
 
 const URL_KEY = "team-workspace:t3-environment-url";
 const LINK_KEY = "team-workspace:t3-thread-links";
@@ -40,7 +48,16 @@ type T3PromptStart = {
 };
 type GitHubConnection = {
   connected: boolean;
-  repository: { name: string } | null;
+  repository: { name: string; default_branch: string } | null;
+};
+type GitHubBranches = {
+  branches: {
+    name: string;
+    sha: string;
+    protected: boolean;
+    default: boolean;
+  }[];
+  fetched_at: string;
 };
 
 async function eventFragment(value: string) {
@@ -126,6 +143,11 @@ export function AgentWorkspace({
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [leases, setLeases] = useState<BranchLease[]>([]);
+  const [branchRefs, setBranchRefs] = useState<T3BranchRef[]>([]);
+  const [githubBranches, setGithubBranches] = useState<
+    GitHubBranches["branches"]
+  >([]);
   const interrupting = useRef(new Set<string>());
   const eligibleThreads = useMemo(
     () =>
@@ -153,8 +175,14 @@ export function AgentWorkspace({
       return;
     }
     const load = () =>
-      api<CollaborationSession>(`/collaboration-sessions/${session.id}`)
-        .then(setSharedSession)
+      Promise.all([
+        api<CollaborationSession>(`/collaboration-sessions/${session.id}`),
+        api<BranchLease[]>("/branch-leases"),
+      ])
+        .then(([nextSession, nextLeases]) => {
+          setSharedSession(nextSession);
+          setLeases(nextLeases);
+        })
         .catch((reason: Error) => setError(reason.message));
     void load();
     const timer = window.setInterval(load, 2000);
@@ -163,14 +191,17 @@ export function AgentWorkspace({
 
   useEffect(() => {
     api<GitHubConnection>("/github/connection")
-      .then((github) =>
+      .then((github) => {
         setExpectedRepository(
           github.connected && github.repository
             ? github.repository.name.toLowerCase()
             : null,
-        ),
-      )
+        );
+      })
       .catch((reason: Error) => setError(reason.message));
+    api<GitHubBranches>("/github/branches")
+      .then((result) => setGithubBranches(result.branches))
+      .catch(() => setGithubBranches([]));
   }, []);
 
   useEffect(() => {
@@ -199,6 +230,10 @@ export function AgentWorkspace({
     setFrameUrl(url);
     setError("The linked T3 thread belongs to another repository.");
   }, [connection, eligibleThreads, expectedRepository, link, url]);
+
+  useEffect(() => {
+    if (connection && expectedRepository) void refreshBranches(connection);
+  }, [connection?.environmentId, expectedRepository, url]);
 
   function connectEnvironment() {
     try {
@@ -243,6 +278,35 @@ export function AgentWorkspace({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function refreshBranches(nextConnection = connection) {
+    const bridgeToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
+    const project = nextConnection?.projects.find(
+      (item) => item.repository === expectedRepository,
+    );
+    if (!bridgeToken || !project?.workspaceRoot) return;
+    try {
+      const { listT3Branches } = await import("@/lib/t3-vcs");
+      const [local, remote, nextLeases] = await Promise.all([
+        listT3Branches({
+          environmentUrl: url,
+          token: bridgeToken,
+          workspaceRoot: project.workspaceRoot,
+        }),
+        api<GitHubBranches>("/github/branches"),
+        api<BranchLease[]>("/branch-leases"),
+      ]);
+      setBranchRefs(local.refs);
+      setGithubBranches(remote.branches);
+      setLeases(nextLeases);
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  }
+
+  async function refreshWorkspace() {
+    await Promise.all([refreshApi(), refreshBranches()]);
   }
 
   function linkSession() {
@@ -406,6 +470,106 @@ export function AgentWorkspace({
     }
   }
 
+  async function prepareBranch(prompt: PromptRequest) {
+    if (!connection || !link || !prompt.branch_lease) return;
+    const bridgeToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
+    const thread = eligibleThreads.find((item) => item.id === link.threadId);
+    const project = thread
+      ? connection.projects.find((item) => item.id === thread.projectId)
+      : null;
+    if (!bridgeToken || !thread || !project?.workspaceRoot) {
+      setError("Link this Session to a matching T3 thread first.");
+      return;
+    }
+    const lease = prompt.branch_lease;
+    const githubBase = githubBranches.find(
+      (branch) => branch.name === lease.base_branch,
+    );
+    const githubHead = githubBranches.find(
+      (branch) => branch.name === lease.branch,
+    );
+    if (!githubBase) {
+      setError("Refresh GitHub before preparing this branch.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const { createT3Worktree, readT3BranchStatus } =
+        await import("@/lib/t3-vcs");
+      const vcsConnection = {
+        environmentUrl: url,
+        token: bridgeToken,
+        workspaceRoot: project.workspaceRoot,
+      };
+      let evidence;
+      if (
+        thread.branch === lease.branch &&
+        thread.worktreePath &&
+        thread.hasWorktree
+      ) {
+        evidence = await readT3BranchStatus(vcsConnection, thread.worktreePath);
+      } else {
+        const local = branchRefs.find(
+          (branch) => !branch.isRemote && branch.name === lease.branch,
+        );
+        const remote = branchRefs.find(
+          (branch) =>
+            branch.isRemote &&
+            (branch.name === lease.branch ||
+              branch.name.endsWith(`/${lease.branch}`)),
+        );
+        if (local?.checkedOut) {
+          throw new Error(
+            "This branch is checked out elsewhere. Link its T3 thread instead.",
+          );
+        }
+        const baseRef =
+          branchRefs.find((branch) => branch.isDefault && branch.isRemote) ||
+          branchRefs.find((branch) => branch.isDefault);
+        if (!local && !remote && !baseRef) {
+          throw new Error("T3 could not resolve the approved base branch.");
+        }
+        evidence = await createT3Worktree(vcsConnection, {
+          threadId: thread.id,
+          branch: lease.branch,
+          sourceRef: local?.name || remote?.name || baseRef!.name,
+          baseBranch: lease.base_branch,
+          createBranch: !local,
+          expectedBranch: thread.branch,
+        });
+      }
+      const confirmed = await api<BranchLease>(
+        `/branch-leases/${lease.id}/confirm`,
+        "POST",
+        {
+          confirmation_key: `confirm-${lease.id.replaceAll("-", "").slice(0, 20)}`,
+          environment_key: connection.environmentId,
+          base_commit: githubBase.sha,
+          head_commit: (githubHead || githubBase).sha,
+          ahead_count: evidence.aheadCount,
+          behind_count: evidence.behindCount,
+          clean: evidence.clean,
+        },
+      );
+      setLeases((current) =>
+        current.map((item) => (item.id === confirmed.id ? confirmed : item)),
+      );
+      await refreshApi();
+      if (session) {
+        setSharedSession(
+          await api<CollaborationSession>(
+            `/collaboration-sessions/${session.id}`,
+          ),
+        );
+      }
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runPrompt(prompt: PromptRequest) {
     if (!connection || !link) return;
     const bridgeToken = sessionStorage.getItem(`${URL_KEY}:${url}`);
@@ -485,9 +649,19 @@ export function AgentWorkspace({
   const projectById = new Map(
     connection?.projects.map((project) => [project.id, project.title]) || [],
   );
+  const branchPrompts = (sharedSession?.prompt_requests || []).filter(
+    (prompt) =>
+      prompt.target.id === currentMemberId &&
+      prompt.permission_mode === "workspace_write" &&
+      prompt.status === "approved" &&
+      prompt.branch_lease &&
+      prompt.branch_lease.status !== "active",
+  );
   const runnablePrompts = (sharedSession?.prompt_requests || []).filter(
     (prompt) =>
       prompt.target.id === currentMemberId &&
+      (prompt.permission_mode === "read_only" ||
+        prompt.branch_lease?.status === "active") &&
       (prompt.status === "approved" ||
         (prompt.status === "starting" &&
           prompt.attempts.at(-1)?.backend === "t3")),
@@ -603,7 +777,7 @@ export function AgentWorkspace({
               size="icon"
               aria-label="Refresh T3 threads"
               disabled={busy}
-              onClick={refreshApi}
+              onClick={refreshWorkspace}
             >
               <RefreshCw size={15} />
             </Button>
@@ -622,6 +796,21 @@ export function AgentWorkspace({
           <p className="t3-repository-note">
             Showing T3 threads for <strong>{expectedRepository}</strong>.
           </p>
+        )}
+        {session && connection && link && branchPrompts.length > 0 && (
+          <div className="t3-runnable-prompts branch-preparation">
+            <span>Prepare branch</span>
+            {branchPrompts.map((prompt) => (
+              <Button
+                key={prompt.id}
+                variant="secondary"
+                disabled={busy}
+                onClick={() => prepareBranch(prompt)}
+              >
+                <GitBranch size={14} /> {prompt.branch_lease?.branch}
+              </Button>
+            ))}
+          </div>
         )}
         {session &&
           connection &&

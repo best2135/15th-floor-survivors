@@ -154,6 +154,36 @@ def inspect_repository(token: str, repository: str) -> dict[str, Any]:
     }
 
 
+def list_branches(
+    token: str,
+    repository: str,
+    default_branch: str,
+) -> list[dict[str, object]]:
+    values = get(token, f"/repos/{repository}/branches?per_page=100")
+    if not isinstance(values, list):
+        raise GitHubAPIError("GitHub returned invalid branch data.")
+    branches: list[dict[str, object]] = []
+    for value in values:
+        commit = value.get("commit") if isinstance(value, dict) else None
+        if not isinstance(value, dict) or not isinstance(commit, dict):
+            raise GitHubAPIError("GitHub returned invalid branch data.")
+        name = required_string(value, "name")
+        sha = required_string(commit, "sha")
+        if len(sha) != 40 or any(
+            char not in "0123456789abcdefABCDEF" for char in sha
+        ):
+            raise GitHubAPIError("GitHub returned invalid branch data.")
+        branches.append(
+            {
+                "name": name,
+                "sha": sha.casefold(),
+                "protected": bool(value.get("protected")),
+                "default": name.casefold() == default_branch.casefold(),
+            }
+        )
+    return branches
+
+
 def pull_request(token: str, repository: str, number: int) -> dict[str, Any]:
     pull = get(token, f"/repos/{repository}/pulls/{number}")
     if not isinstance(pull, dict):

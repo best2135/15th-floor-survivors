@@ -1147,6 +1147,17 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     expect(login.status()).toBe(200);
   }
   await page.goto("/");
+  const initialWorkspace = await page.request.get("/api/workspace");
+  const initialMember = (await initialWorkspace.json()).current_member;
+  const github = await page.request.post("/api/github/connection", {
+    headers: { "X-Requested-With": "workspace" },
+    data: {
+      token: "github_pat_browser_test_token",
+      repository: "best2135/15th-floor-survivors",
+      mappings: [{ member_id: initialMember.id, github_user_id: "1" }],
+    },
+  });
+  expect(github.status()).toBe(200);
   await page.getByRole("button", { name: "New session" }).click();
   await page.getByLabel("Session title").fill("Improve onboarding");
   await expect(
@@ -1180,7 +1191,45 @@ test("team creates a prompt session with chat, approvals, and ideas", async ({
     ),
   ).toBeVisible();
   await page.getByRole("button", { name: "Approve request" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Choose branch" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: /main.*Protected/i }),
+  ).toBeDisabled();
+  await page.getByRole("option", { name: /codex\/branch-picker/ }).click();
   await expect(page.getByText("approved", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("codex/branch-picker", { exact: true }),
+  ).toBeVisible();
+
+  const branchSessionList = await page.request.get(
+    "/api/collaboration-sessions",
+  );
+  const session = (await branchSessionList.json()).find(
+    (item: { title: string }) => item.title === "Improve onboarding",
+  );
+  const sessionResponse = await page.request.get(
+    `/api/collaboration-sessions/${session.id}`,
+  );
+  const promptLease = (await sessionResponse.json()).prompt_requests[0]
+    .branch_lease;
+  const confirmedBranch = await page.request.post(
+    `/api/branch-leases/${promptLease.id}/confirm`,
+    {
+      headers: { "X-Requested-With": "workspace" },
+      data: {
+        confirmation_key: "browser-branch-confirmation",
+        environment_key: "environment-1",
+        base_commit: "a".repeat(40),
+        head_commit: "b".repeat(40),
+        ahead_count: 1,
+        behind_count: 0,
+        clean: true,
+      },
+    },
+  );
+  expect(confirmedBranch.status()).toBe(200);
 
   await page.getByLabel("Idea title").fill("Readiness summary");
   await page

@@ -51,6 +51,8 @@ def build_mcp(server: str, token: str) -> FastMCP:
             "The coordinator's agent may use submit_plan to create a draft. "
             "Use claim_task only for approved work. Read its context, "
             "AGENTS.md, and relevant local code before acknowledge_context. "
+            "Confirm the reserved branch checkout before writing and report "
+            "normalized branch evidence after Git state changes. "
             "Use report_task_progress and report_task_blocker for claimed "
             "work. Retrieve coordinator resolutions with get_claim_decisions. "
             "Use handoff_pull_request only after refreshing from main and "
@@ -143,18 +145,68 @@ def build_mcp(server: str, token: str) -> FastMCP:
         )
 
     @mcp.tool()
-    async def claim_task(
-        task_id: str,
-        branch: str,
-        worktree: str,
-    ) -> dict[str, Any]:
+    async def claim_task(task_id: str) -> dict[str, Any]:
         """Claim approved assigned work and receive its context package."""
         await request(
             "/api/agent/work-sessions", {"id": session_id, "label": "Codex"}
         )
         return await request(
             f"/api/agent/work-sessions/{session_id}/claims",
-            {"task_id": task_id, "branch": branch, "worktree": worktree},
+            {"task_id": task_id},
+        )
+
+    @mcp.tool()
+    async def confirm_branch_checkout(
+        lease_id: str,
+        confirmation_key: str,
+        environment_key: str,
+        base_commit: str,
+        head_commit: str,
+        ahead_count: int,
+        behind_count: int,
+        clean: bool,
+    ) -> dict[str, Any]:
+        """Confirm the clean local checkout reserved by a claimed task."""
+        return await request(
+            f"/api/agent/branch-leases/{lease_id}/confirm",
+            {
+                "confirmation_key": confirmation_key,
+                "environment_key": environment_key,
+                "base_commit": base_commit,
+                "head_commit": head_commit,
+                "ahead_count": ahead_count,
+                "behind_count": behind_count,
+                "clean": clean,
+            },
+        )
+
+    @mcp.tool()
+    async def report_branch_evidence(
+        lease_id: str,
+        event_key: str,
+        environment_key: str,
+        base_commit: str,
+        head_commit: str,
+        ahead_count: int,
+        behind_count: int,
+        clean: bool,
+        remote_exists: bool,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        """Report normalized branch state without private local data."""
+        return await request(
+            f"/api/agent/branch-leases/{lease_id}/evidence",
+            {
+                "event_key": event_key,
+                "environment_key": environment_key,
+                "base_commit": base_commit,
+                "head_commit": head_commit,
+                "ahead_count": ahead_count,
+                "behind_count": behind_count,
+                "clean": clean,
+                "remote_exists": remote_exists,
+                "error": error,
+            },
         )
 
     @mcp.tool()

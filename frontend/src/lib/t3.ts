@@ -27,6 +27,9 @@ export type T3Thread = {
   projectId: string;
   title: string;
   interactionMode: "default" | "plan";
+  branch: string | null;
+  hasWorktree: boolean;
+  worktreePath: string | null;
   latestTurn: {
     turnId: string;
     state: T3TurnState;
@@ -189,6 +192,10 @@ function threads(value: unknown): T3Thread[] {
       projectId: item.projectId,
       title: item.title,
       interactionMode: item.interactionMode as T3Thread["interactionMode"],
+      branch: typeof item.branch === "string" ? item.branch : null,
+      hasWorktree: typeof item.worktreePath === "string",
+      worktreePath:
+        typeof item.worktreePath === "string" ? item.worktreePath : null,
       latestTurn,
       checkpoints,
       pendingApprovals: [...pendingApprovals.values()],

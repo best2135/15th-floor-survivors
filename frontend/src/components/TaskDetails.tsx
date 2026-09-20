@@ -1,6 +1,5 @@
 import {
   ExternalLink,
-  FolderGit2,
   GitBranch,
   GitPullRequest,
   Loader2,
@@ -244,11 +243,11 @@ export function TaskDetails({
                     Claimed
                   </Badge>
                   <span>
-                    <GitBranch size={14} /> {detail.claim.branch}
+                    <GitBranch size={14} /> {detail.claim.branch_lease.branch}
                   </span>
-                  <span>
-                    <FolderGit2 size={14} /> {detail.claim.worktree}
-                  </span>
+                  <Badge variant="outline" className="status-pill status-idle">
+                    {detail.claim.branch_lease.status.replaceAll("_", " ")}
+                  </Badge>
                   <Badge
                     variant="outline"
                     className={`status-pill ${
