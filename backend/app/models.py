@@ -47,6 +47,24 @@ WorkReference = Annotated[
         pattern=r"^[^\x00-\x1f\x7f]+$",
     ),
 ]
+BranchReference = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+    ),
+]
+CommitSha = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=40,
+        max_length=40,
+        pattern=r"^[0-9a-fA-F]{40}$",
+    ),
+]
 RepositoryName = Annotated[
     str,
     StringConstraints(
@@ -770,6 +788,99 @@ class TaskClaim(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
     acknowledged_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+
+class BranchLease(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('reserved', 'active', 'review', 'merged', "
+            "'needs_attention', 'reassigned', 'abandoned')"
+        ),
+        CheckConstraint("ahead_count >= 0"),
+        CheckConstraint("behind_count >= 0"),
+        CheckConstraint(
+            "(plan_item_id IS NOT NULL)::int + "
+            "(prompt_request_id IS NOT NULL)::int = 1"
+        ),
+        Index(
+            "uq_branchlease_open_branch",
+            "workspace_id",
+            "repository",
+            "normalized_branch",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('reserved', 'active', 'review', "
+                "'needs_attention', 'reassigned')"
+            ),
+        ),
+        Index(
+            "uq_branchlease_pending_branch",
+            "workspace_id",
+            "repository",
+            "normalized_pending_branch",
+            unique=True,
+            postgresql_where=text(
+                "normalized_pending_branch IS NOT NULL AND "
+                "status IN ('reserved', 'active', 'review', "
+                "'needs_attention', 'reassigned')"
+            ),
+        ),
+        UniqueConstraint("plan_item_id"),
+        UniqueConstraint("prompt_request_id"),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    repository: str
+    branch: str
+    normalized_branch: str
+    plan_item_id: UUID | None = Field(
+        default=None,
+        foreign_key="planitem.id",
+    )
+    prompt_request_id: UUID | None = Field(
+        default=None,
+        foreign_key="promptrequest.id",
+    )
+    owner_member_id: UUID = Field(foreign_key="member.id", index=True)
+    environment_key: str | None = None
+    base_branch: str
+    base_commit: str | None = None
+    head_commit: str | None = None
+    ahead_count: int = 0
+    behind_count: int = 0
+    status: str = "reserved"
+    pending_branch: str | None = None
+    normalized_pending_branch: str | None = None
+    move_requested_by_id: UUID | None = Field(
+        default=None,
+        foreign_key="member.id",
+    )
+    move_approved_by_id: UUID | None = Field(
+        default=None,
+        foreign_key="member.id",
+    )
+    move_request_key: str | None = None
+    last_error: str | None = None
+    freshness_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    created_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    confirmed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    updated_at: datetime = Field(
+        default_factory=now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    closed_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
@@ -1634,6 +1745,87 @@ class PlanView(SQLModel):
     ]
     sync_error: str | None
     tasks: list[PlanItemView]
+
+
+class BranchLeaseView(SQLModel):
+    id: UUID
+    repository: str
+    branch: str
+    plan_item_id: UUID | None
+    prompt_request_id: UUID | None
+    owner: PublicMember
+    environment_key: str | None
+    base_branch: str
+    base_commit: str | None
+    head_commit: str | None
+    ahead_count: int
+    behind_count: int
+    status: Literal[
+        "reserved",
+        "active",
+        "review",
+        "merged",
+        "needs_attention",
+        "reassigned",
+        "abandoned",
+    ]
+    pending_branch: str | None
+    move_requested_by_id: UUID | None
+    move_approved_by_id: UUID | None
+    last_error: str | None
+    freshness_at: datetime | None
+    created_at: datetime
+    confirmed_at: datetime | None
+    updated_at: datetime
+    closed_at: datetime | None
+
+
+class BranchReservationInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    reservation_key: PlanKey
+    branch: BranchReference
+
+
+class BranchCheckoutConfirmationInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    confirmation_key: PlanKey
+    environment_key: WorkReference
+    base_commit: CommitSha
+    head_commit: CommitSha
+    ahead_count: int = Field(ge=0)
+    behind_count: int = Field(ge=0)
+    clean: bool
+
+
+class BranchEvidenceInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    event_key: PlanKey
+    environment_key: WorkReference
+    base_commit: CommitSha
+    head_commit: CommitSha
+    ahead_count: int = Field(ge=0)
+    behind_count: int = Field(ge=0)
+    clean: bool
+    remote_exists: bool
+    error: Detail | None = None
+
+
+class BranchMoveRequestInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    request_key: PlanKey
+    branch: BranchReference
+
+
+class BranchMoveApprovalInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    request_key: PlanKey
+    approved: bool
+
+
+class BranchAbandonInput(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+    event_key: PlanKey
+    reason: Detail
 
 
 class ClaimInput(SQLModel):
