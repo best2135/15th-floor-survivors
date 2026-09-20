@@ -1,5 +1,7 @@
 # Specification: collaborative Codex workspace
 
+> Audience: Users, contributors, and maintainers reviewing approved behavior.
+
 ## Product
 
 Build a private collaborative development workspace for three teammates. Each

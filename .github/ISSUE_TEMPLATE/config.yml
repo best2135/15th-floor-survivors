@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security policy
+    url: https://github.com/best2135/15th-floor-survivors/security/policy
+    about: Read the private reporting instructions. Do not publish security details in an issue.

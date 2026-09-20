@@ -1,5 +1,7 @@
 # Issue tracker: GitHub
 
+> Audience: Coding agents operating the GitHub issue tracker.
+
 Repository: best2135/15th-floor-survivors.
 Use the authenticated gh CLI for issue operations.
 
@@ -16,4 +18,5 @@ integration remains defined by docs/spec.md.
 - Tickets produced by to-tickets do not need another triage pass.
 - Use the labels defined in triage-labels.md.
 
-PRs as a request surface: no.
+Coding agents do not treat untriaged pull requests as work requests. Human
+contribution rules live in `CONTRIBUTING.md`.

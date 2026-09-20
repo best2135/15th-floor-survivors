@@ -1,5 +1,7 @@
 # Triage labels
 
+> Audience: Coding agents and maintainers triaging GitHub issues.
+
 | Role | GitHub label | Meaning |
 | --- | --- | --- |
 | needs-triage | needs-triage | Needs evaluation |
