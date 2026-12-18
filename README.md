@@ -1,33 +1,35 @@
-# 15th Floor
+<div align="center">
+  <img src="docs/assets/logo.svg" alt="15th Floor logo" width="112" height="112">
+  <h1>15th Floor</h1>
 
-**A collaborative Codex workspace for small software teams.**
+  <p>
+    <img src="https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
+    <img src="https://img.shields.io/badge/DB-PostgreSQL%2017-336791?logo=postgresql&logoColor=white" alt="PostgreSQL 17">
+    <img src="https://img.shields.io/badge/Web-React%20%2B%20TypeScript-149ECA?logo=react&logoColor=white" alt="React + TypeScript">
+    <img src="https://img.shields.io/badge/Desktop-Electron-47848F?logo=electron&logoColor=white" alt="Electron">
+    <img src="https://img.shields.io/badge/Status-Experimental%20Alpha-D97706" alt="Experimental Alpha">
+    <img src="https://img.shields.io/badge/License-Apache--2.0-2563EB" alt="Apache-2.0">
+  </p>
 
-[![Check workspace](https://github.com/best2135/15th-floor-survivors/actions/workflows/check.yml/badge.svg)](https://github.com/best2135/15th-floor-survivors/actions/workflows/check.yml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Maturity](https://img.shields.io/badge/status-experimental-orange.svg)](#project-status)
+  <p>
+    <a href="#run-it-locally">Run locally</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#check-a-change">Checks</a> ·
+    <a href="#project-status">Status</a> ·
+    <a href="#documentation">Docs</a>
+  </p>
+</div>
 
-15th Floor connects a team's local Codex environments to one shared web and
-Electron workspace. Teammates can discuss work, route prompts, reserve
-branches, review agent activity, and move larger changes through a structured
-Linear and GitHub workflow without sharing provider credentials or local
-filesystems.
+15th Floor is a collaborative Codex workspace for small software teams. It connects each member's local Codex and T3
+Code environment to one shared web and Electron workspace so teammates can discuss work, route prompts with explicit
+owner approval, reserve task branches via branch leases, and move approved plans through Linear and GitHub without
+sharing provider credentials or local filesystems.
 
-![15th Floor shared workspace](docs/assets/workspace.png)
-
-## What it does
-
-- **Prompt sessions** coordinate discussion and lightweight agent work with
-  explicit owner approval.
-- **Structured delivery** turns approved plans into dependency-aware Linear
-  tasks with context revisions and decision tracking.
-- **Local Codex environments** remain private. T3 Code owns threads,
-  terminals, worktrees, diffs, and Git execution on each member's computer.
-- **Branch leases** give one member write authority over a task branch and
-  preserve evidence through review and merge.
-- **GitHub handoff** records pull-request checks, peer approval, and confirmed
-  merge state without merging automatically.
-- **One React interface** runs in the browser and in a thin Windows Electron
-  shell.
+<p align="center">
+  <img src="docs/assets/workspace.png" alt="15th Floor shared workspace" width="860">
+  <br>
+  <em>Shared coordination workspace: prompt sessions, branch leases, and Linear/GitHub delivery state</em>
+</p>
 
 ## Architecture
 
@@ -42,92 +44,76 @@ flowchart LR
     T3 --> Codex[Member-owned Codex]
 ```
 
-The shared service owns coordination state. Each member's local T3 Code
-environment owns Codex credentials, source files, terminals, Git operations,
-and permission decisions. See [Architecture](docs/architecture.md) for the
-full boundary.
+The shared service owns coordination state: prompt sessions, structured Linear delivery tasks with context revisions,
+branch leases, and GitHub check/approval handoff records (never auto-merging). Each member's local T3 Code environment
+retains sole ownership of Codex credentials, source files, terminals, worktrees, Git execution, and permission
+decisions.
 
-## Quick start
+## Run it locally
 
-Install Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 22.12+, and
-Docker with Compose.
+You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node.js 22.12+, and Docker with Compose.
 
-```sh
-git clone https://github.com/best2135/15th-floor-survivors.git
-cd 15th-floor-survivors
-cp .env.example .env
-uv sync --locked
-docker compose up -d --wait
-```
+1. Copy `.env.example` to `.env`, install Python dependencies, and start PostgreSQL:
 
-Generate separate values for `SETUP_KEY` and `PROVIDER_ENCRYPTION_KEY` and add
-them to `.env`:
+   ```bash
+   cp .env.example .env
+   uv sync --locked
+   docker compose up -d --wait
+   ```
 
-```sh
-uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
+2. Generate separate values for `SETUP_KEY` and `PROVIDER_ENCRYPTION_KEY` and place them in `.env`:
 
-Then migrate and start the API:
+   ```bash
+   uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
 
-```sh
-uv run alembic upgrade head
-uv run uvicorn backend.app.main:app --reload
-```
+3. Run database migrations and start the FastAPI coordination service:
 
-In another terminal:
+   ```bash
+   uv run alembic upgrade head
+   uv run uvicorn backend.app.main:app --reload
+   ```
 
-```sh
+4. Start the React workspace in a second terminal and open `http://localhost:5173` (Linear, GitHub, T3 Code, Codex usage reporting, and Electron are optional for basic local development):
+
+   ```bash
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+## Check a change
+
+```bash
+# Backend lint, format, type check, and pytest suite
+uv run ruff check backend tests migrations
+uv run ruff format --check backend tests migrations
+uv run ty check backend
+uv run pytest
+
+# Frontend typecheck, lint, build, and Playwright tests
 cd frontend
-npm ci
-npm run dev
+npm run typecheck && npm run lint && npm run build
+npm test
 ```
 
-Open <http://localhost:5173> and create the first workspace with the setup
-key. Linear, GitHub, T3 Code, Codex usage reporting, and Electron are optional
-for basic local development.
-
-For test databases, platform notes, and every verification command, continue
-with the [development guide](docs/development.md).
-
-## Documentation
-
-- [Documentation map](docs/index.md)
-- [Contributing](CONTRIBUTING.md)
-- [Development setup](docs/development.md)
-- [Architecture](docs/architecture.md)
-- [Self-hosted evaluation deployment](docs/deployment.md)
-- [Codex and T3 Code integration](docs/integrations/codex-t3.md)
-- [GitHub integration](docs/integrations/github.md)
-- [Linear integration](docs/integrations/linear.md)
-- [Windows Electron build and verification](docs/windows-electron.md)
-- [Security policy](SECURITY.md)
-
-The approved behavior lives in [the product specification](docs/spec.md),
-domain terms live in [CONTEXT.md](CONTEXT.md), and architectural decisions live
-under [docs/adr](docs/adr/).
+See [docs/development.md](docs/development.md) for test database setup and platform-specific commands.
 
 ## Project status
 
-15th Floor is an **experimental private-team alpha**. The current release is
-designed for one three-person workspace, one GitHub repository, and one Linear
-team. It is suitable for local development and evaluation. Production use
-still needs a managed identity and recovery path, signed desktop builds,
-operational monitoring, backups, and completed multi-computer acceptance
-evidence.
+15th Floor is an **experimental private-team alpha** designed for a small team workspace, one GitHub repository, and
+one Linear team. It is suitable for local development and evaluation; production deployment still requires managed
+identity/recovery, signed desktop builds, monitoring, and backups. Licensed under the [Apache License 2.0](LICENSE).
 
-The latest `main` state and newest published prerelease are the only supported
-versions during alpha.
+## Documentation
 
-## Contributing
-
-Small fixes may open a focused pull request directly. Discuss significant
-behavior or architecture changes in a GitHub issue first. Contributors do not
-need access to the project's Linear workspace or a Codex account.
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing code. By submitting a
-contribution, you agree that it is licensed under the
-[Apache License 2.0](LICENSE).
-
-## License
-
-Licensed under the [Apache License 2.0](LICENSE).
+- [docs/index.md](docs/index.md): full documentation map
+- [docs/architecture.md](docs/architecture.md): trust boundaries and system design
+- [docs/spec.md](docs/spec.md): approved product specification
+- [CONTEXT.md](CONTEXT.md): domain terminology and invariants
+- [docs/adr/](docs/adr/): architecture decision records
+- [docs/development.md](docs/development.md): local setup, test databases, and verification
+- [docs/deployment.md](docs/deployment.md): self-hosted evaluation deployment
+- [docs/integrations/codex-t3.md](docs/integrations/codex-t3.md), [docs/integrations/github.md](docs/integrations/github.md), [docs/integrations/linear.md](docs/integrations/linear.md): integration contracts
+- [docs/windows-electron.md](docs/windows-electron.md): Windows Electron shell build and verification
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md): contribution workflow and security policy
